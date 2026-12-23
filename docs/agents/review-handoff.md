@@ -112,7 +112,7 @@ this branch with its remaining gap rather than starting another investigation.
 This budget limits investigation effort, not evidence honesty. Required failed
 or unrun checks remain incomplete; a focused pass is not a full-suite pass.
 An acceptance exception still requires explicit maintainer approval under the
-[delivery rules](../../.agents/skills/ticket-loop/SKILL.md#deliver). Report a planner mismatch instead of silently replacing its
+[delivery rules](ticket-loop.md#deliver). Report a planner mismatch instead of silently replacing its
 frozen command or expanding the plan to chase a passing result.
 
 ## Diagnose uncertain check failures
@@ -442,9 +442,9 @@ deliberate tampering. Preserve artifacts until maintainer acceptance.
   is an index, not proof.
 
 For finding adjudication and repair rounds, follow
-[ticket-loop's convergence rules](../../.agents/skills/ticket-loop/SKILL.md#review-and-converge).
+[ticket-loop's convergence rules](ticket-loop.md#review-and-converge).
 If repairs stall or recur, follow its
-[escalation branch](../../.agents/skills/ticket-loop/SKILL.md#when-repairs-stall-or-recur).
+[escalation branch](ticket-loop.md#when-repairs-stall-or-recur).
 
 ## Report the review
 
