@@ -94,7 +94,7 @@
         "v2-unsupported": "课程版本 2 不支持此功能。",
         "unknown-constant": "引用的常量未声明。",
         "invalid-constant-use": "表常量只能用作运算参数。",
-        "unsafe-markdown": "课程正文包含不支持的 HTML 或链接。"
+        "unsafe-markdown": "课程正文格式有误。"
       },
       "overlay": {
         "not-round-key": "密钥编排锚点必须是已导出的轮密钥输出。",
@@ -246,6 +246,7 @@
   },
   "wip": "施工中",
   "lab": {
+    "descriptionError": "无法显示实验说明。",
     "ws_endpoint": "网页节点 ",
     "tcp_endpoint": "TCP节点 ",
     "clear": "关闭所有"

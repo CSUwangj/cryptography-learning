@@ -15,6 +15,7 @@ import { visualizerCatalog } from '../visualizers'
 import { compileLesson, validateLessonDocuments, type LessonDocuments } from './index'
 
 const frontend = fileURLToPath(new URL('../..', import.meta.url))
+const profileFixtures = join(frontend, 'src/document_profile/fixtures')
 const temporary = mkdtempSync(join(tmpdir(), 'validator-package-'))
 const cli = join(temporary, 'cryptography-learning-validator-web-v1.3.1', 'validator.cjs')
 const readDocuments = (directory: string): LessonDocuments => ({
@@ -38,7 +39,7 @@ afterAll(() => rmSync(temporary, { recursive: true, force: true }))
 
 it('runs the Lab command outside the checkout without an installation', () => {
   const file = join(temporary, 'lab.md')
-  writeFileSync(file, '# Lab\n\n$x^2$\n')
+  writeFileSync(file, readFileSync(join(profileFixtures, 'lab-valid.md')))
   expect(invoke('lab', file)).toEqual({ status: 0, report: validateLabMarkdown(readFileSync(file, 'utf8'), file) })
 })
 
@@ -71,6 +72,8 @@ failedComparison.graphs.network.nodes[4] = { id: 'result', operation: 'test.thro
 delete failedComparison.steps[1].presentation
 
 it.each([
+  ['profile-valid', readDocuments(join(profileFixtures, 'lesson-valid')), true],
+  ['profile-invalid', readDocuments(join(profileFixtures, 'lesson-invalid')), false],
   ['v1', v1, true],
   ['v2', v2, true],
   ['wrong-answer', wrongAnswer, true],
@@ -110,13 +113,12 @@ it.each([
 })
 
 it.each([
-  ['valid', '# Lab\n\n$x^2$\n\n```python\nprint("Lab")\n```\n\n::: success Notes\n\n$$\nx+y\n$$\n\n:::\n', true],
-  ['tolerated', '$x\n\n<script>escaped</script>\n\n[HTTP](http://example.test) [Relative](../lab.md)', true],
-  ['invalid-math', '$\\unknowncommand{x}$', false],
-  ['collapsed-invalid-math', '::: warning Check\n\n$\\unknowncommand{x}$\n\n:::\n', false],
-  ['nested-invalid-math', '::: warning Outer\n\n::: success Inner\n\n$\\unknowncommand{x}$\n\n:::\n\n:::\n', false],
-  ['parser-error', '::: warning Title\nUnclosed\n', false],
-  ['renderer-error', '::: unsupported Title\nText\n:::\n', false],
+  ['valid', readFileSync(join(profileFixtures, 'lab-valid.md'), 'utf8'), true],
+  ['tolerated', '$x and :::\n\n&lt;b&gt;escaped&lt;/b&gt;\n\n[HTTP](http://example.test) [Relative](../lab.md)', true],
+  ['invalid-math', String.raw`{% math tex="\\unknowncommand{x}" /%}`, false],
+  ['collapsed-invalid-math', readFileSync(join(profileFixtures, 'lab-invalid.md'), 'utf8'), false],
+  ['parser-error', '{% callout title="Title" %}\nUnclosed\n', false],
+  ['forbidden-tag', '{% partial file="example.md" /%}', false],
 ] as const)('matches the shared Lab report for %s', (name, source, ok) => {
   const file = join(temporary, `${name}.md`)
   writeFileSync(file, source)
@@ -124,10 +126,12 @@ it.each([
   expect(shared.ok).toBe(ok)
   expect(invoke('lab', file)).toEqual({ status: ok ? 0 : 1, report: shared })
   if (name === 'invalid-math') expect(shared.diagnostics[0].span).toEqual({ file, line: 1, column: 1 })
-  if (name === 'collapsed-invalid-math' || name === 'nested-invalid-math') {
-    expect(shared.diagnostics).toHaveLength(1)
-    expect(shared.diagnostics[0]).toMatchObject({ code: 'lab.invalid-math', details: { file } })
-    expect(shared.diagnostics[0].span).toBeUndefined()
+  if (name === 'collapsed-invalid-math') {
+    expect(shared.diagnostics).toMatchObject([{
+      code: 'lab.invalid-math',
+      span: { file, line: 5, column: 1 },
+      details: { file },
+    }])
   }
 })
 

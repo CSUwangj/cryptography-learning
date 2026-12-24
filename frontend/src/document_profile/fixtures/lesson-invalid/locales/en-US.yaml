@@ -1,0 +1,7 @@
+title: Invalid document profile
+summary: This reference leaves the Lesson asset directory.
+texts:
+  examples: |
+    [Parent diagram][diagram]
+
+    [diagram]: ../diagram.png

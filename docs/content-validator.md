@@ -61,8 +61,8 @@ alone does not invalidate the Lesson. Choice checks report `{"kind":"choice"}`;
 validation does not select a student's answer. A failed compile or execution
 returns `ok: false` and diagnostics rather than a completed `dryRun`.
 
-Lab reports contain `ok` and `diagnostics`. The validator uses the application's
-current Markdown parser, math and container plugins, renderers and KaTeX
+Lab reports contain `ok` and `diagnostics`. The v1.3 release uses its application's
+Markdown parser, math and container plugins, renderers and KaTeX
 settings. Parsing or rendering exceptions report `lab.render-error`.
 Recognized invalid formulas report `lab.invalid-math`, including formulas in
 collapsed callouts and formulas for which the page would show KaTeX error UI.
@@ -71,6 +71,11 @@ links and relative links. Lab prose does not acquire the Lesson-specific prose
 restrictions. Correct the authored input and rerun after a failure.
 
 ## Build and verify from source
+
+The current source uses the shared Markdoc profile for both commands. See the
+[document authoring guide](document-authoring.md) for syntax and reusable valid
+and invalid Lab and Lesson fixtures. Source regression tests still build with
+the existing package identity.
 
 Use the pinned Node runtime in `frontend/.nvmrc` and the frontend dependencies
 installed from the lockfile by the checkout's normal build instructions.

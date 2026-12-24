@@ -46,7 +46,7 @@ const lab = {
   data: {
     lab: {
       __typename: 'LabInstance',
-      content: '# Affine Cipher\n\nOrdinary Lab prose stays readable on narrow screens.\n\n`copy-this-command-without-changing-its-value-0123456789`\n\nInline math stays intact: $a_0 + a_1 + a_2 + a_3 + a_4 + a_5 + a_6 + a_7 + a_8 + a_9$.\n\n```text\nthis-is-a-wide-command-value-that-must-remain-copyable-0123456789\n```\n\n| Header | Value |\n| --- | --- |\n| wide-row | this-is-a-wide-table-value-that-must-remain-intact-0123456789 |\n\n$$a_0 + a_1 + a_2 + a_3 + a_4 + a_5 + a_6 + a_7 + a_8 + a_9 + a_{10}$$\n\n![Lab diagram](https://example.test/lab-diagram.png)',
+      content: readFileSync(new URL('../src/document_profile/fixtures/lab-valid.md', import.meta.url), 'utf8'),
       wsEndpoints: [
         { __typename: 'Endpoint', host: 'challenge.example.test', port: 19020 },
         { __typename: 'Endpoint', host: 'challenge.example.test', port: 19021 },
@@ -68,7 +68,14 @@ const completion = {
   },
 }
 
-const mockGraphQL = async (page: Page) => {
+const mockGraphQL = async (page: Page, content = lab.data.lab.content) => {
+  await page.route('**/diagram.png', (route) => route.fulfill({
+    contentType: 'image/png',
+    body: readFileSync(new URL('../src/document_profile/fixtures/diagram.png', import.meta.url)),
+  }))
+  await page.routeWebSocket(/challenge\.example\.test/, (socket) => {
+    socket.onMessage((message) => socket.send(message))
+  })
   await page.route('**/query', (route) => {
     const body = route.request().postData() ?? ''
     const { operationName, variables } = route.request().postDataJSON()
@@ -86,7 +93,7 @@ const mockGraphQL = async (page: Page) => {
     const response = body.includes('completionBoard')
       ? completion
       : body.includes('lab(')
-        ? lab
+        ? { data: { lab: { ...lab.data.lab, lang: language, name: catalog.data.practice.labCategories[0].labs[0].resources.find(({ lang }) => lang === language)?.name, content } } }
         : catalog
     return route.fulfill({ json: response })
   })
@@ -178,6 +185,94 @@ test.describe('Practice Navigation (#57)', () => {
       expect(await page.getByText('Ordinary Lab prose stays readable on narrow screens.', { exact: true }).evaluate((element) =>
         getComputedStyle(element).overflowX,
       )).toBe('visible')
+    }
+  })
+
+  for (const theme of ['light', 'dark']) {
+    test(`renders the static Lab profile and keyboard callouts in ${theme} theme`, async ({ page }) => {
+      await mockGraphQL(page)
+      await page.addInitScript((value) => localStorage.setItem('cryptography-learning-theme', value), theme)
+      await page.setViewportSize({ width: 390, height: 844 })
+      await page.goto('/practice/classical/affine')
+
+      const prose = page.locator('[data-markdown-root]')
+      await expect(page.locator('body')).toHaveClass(theme === 'dark' ? /bp6-dark/ : /^(?!.*bp6-dark)/)
+      await expect(prose.getByText('bold', { exact: true, selector: 'strong' })).toBeVisible()
+      await expect(prose.locator('em')).toHaveText('emphasized')
+      await expect(prose.locator('pre code.language-python')).toContainText('print(')
+      await expect(prose.getByRole('table')).toBeVisible()
+      const inlineMath = prose.locator('[data-markdown-inline-math]')
+      await expect(inlineMath.locator('.katex')).toBeVisible()
+      await page.evaluate(() => document.fonts.ready)
+      expect(await inlineMath.evaluate((element) => element.scrollWidth)).toBe(
+        await inlineMath.evaluate((element) => element.clientWidth),
+      )
+      await expect(prose.locator('.katex-display .katex')).toBeVisible()
+      await expect(prose.getByText('The old forms $x^2$ and $$x+y$$ appear as text.', { exact: true })).toBeVisible()
+      await expect(prose.getByText('::: warning Old callout', { exact: true })).toBeVisible()
+      await expect(prose.getByText('This paragraph stays visible.', { exact: true })).toBeVisible()
+      await expect(prose.locator('pre code.language-text')).toContainText('{% callout title="Example only" %}')
+
+      for (const name of ['Lab notes', 'reference notes']) {
+        const link = prose.getByRole('link', { name })
+        await expect(link).toHaveAttribute('href', '../notes.md')
+        await expect(link).toHaveJSProperty('pathname', '/practice/notes.md')
+      }
+      for (const name of ['Lab diagram', 'Reference diagram']) {
+        const image = prose.getByRole('img', { name })
+        await expect(image).toHaveAttribute('src', '../diagram.png')
+        await expect(image).toHaveJSProperty('naturalWidth', 156)
+      }
+
+      for (const [title, icon, body] of [
+        ['Notes', 'book', 'Read the notes before continuing.'],
+        ['Hint', 'info-sign', 'Start with a short input.'],
+        ['Result saved', 'tick', 'You can continue.'],
+        ['Check the input', 'warning-sign', 'Check the input length.'],
+        ['Input unavailable', 'error', 'Reload the page after correcting the document.'],
+      ]) {
+        const button = page.getByRole('button', { name: title, exact: true })
+        const callout = prose.locator('.bp6-callout').filter({ has: button })
+        await expect(callout.locator(`[data-icon="${icon}"]`)).toBeVisible()
+        await expect(button).toHaveAttribute('aria-expanded', 'false')
+        await expect(callout.getByText(body)).toHaveCount(0)
+        await button.focus()
+        await page.keyboard.press('Enter')
+        await expect(button).toHaveAttribute('aria-expanded', 'true')
+        const bodyText = callout.getByText(body)
+        await expect(bodyText).toBeVisible()
+        const titleBottom = await button.evaluate((element) => element.getBoundingClientRect().bottom)
+        const bodyTop = await bodyText.evaluate((element) => element.getBoundingClientRect().top)
+        expect(bodyTop - titleBottom).toBeGreaterThanOrEqual(8)
+        await page.keyboard.press('Space')
+        await expect(button).toHaveAttribute('aria-expanded', 'false')
+        await expect(callout.getByText(body)).toHaveCount(0)
+      }
+    })
+  }
+
+  test('keeps a configured terminal usable when the Lab Description is invalid', async ({ page }) => {
+    const invalid = readFileSync(new URL('../src/document_profile/fixtures/lab-invalid.md', import.meta.url), 'utf8')
+    await mockGraphQL(page, invalid)
+    const received: string[] = []
+    await page.routeWebSocket(/challenge\.example\.test/, (socket) => {
+      socket.onMessage((message) => received.push(message.toString()))
+    })
+    for (const sample of [
+      { locale: 'en-US', error: 'The Lab description could not be displayed.', endpoint: 'Web Endpoint 0' },
+      { locale: 'zh-CN', error: '无法显示实验说明。', endpoint: '网页节点 0' },
+    ]) {
+      await page.goto(`/practice/classical/affine?lng=${sample.locale}`)
+      await expect(page.getByRole('alert')).toContainText(sample.error)
+      await expect(page.getByText('nc challenge.example.test 19000', { exact: true })).toBeVisible()
+      await page.getByRole('button', { name: sample.endpoint }).click()
+      const terminal = page.locator('[data-terminal-card] .xterm')
+      await expect(terminal).toBeVisible()
+      await terminal.locator('textarea').focus()
+      await page.keyboard.type(sample.locale === 'en-US' ? 'e' : 'z')
+      await expect.poll(() => received.join('')).toContain(sample.locale === 'en-US' ? 'e' : 'z')
+      await page.getByRole('button', { name: sample.endpoint }).click()
+      await expect(page.locator('[data-terminal-card]')).toHaveCount(0)
     }
   })
 

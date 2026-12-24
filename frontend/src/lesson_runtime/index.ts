@@ -13,4 +13,4 @@ export {
 } from './compiler'
 export { lessonDiagnosticCodes, BrowserLessonSession, createBrowserLessonSession, type LessonSessionState } from './browser'
 export { validateLessonDocuments, type LessonValidationReport } from './node_adapter'
-export { lessonAssetUrl, rewriteLessonAssets, validateLessonMarkdown } from './markdown'
+export { validateLessonMarkdown } from './markdown'

@@ -263,6 +263,85 @@ test.describe('Learning Lesson (#30)', () => {
     await expect(page.getByRole('button', { name: 'Next' })).toBeEnabled()
   })
 
+  test('renders the static profile and contained assets on the Learning route', async ({ page }) => {
+    test.skip(!!process.env.PLAYWRIGHT_BASE_URL, 'uses the synthetic document profile fixture')
+    const fixture = (file: string) =>
+      readFileSync(new URL(`../src/document_profile/fixtures/lesson-valid/${file}`, import.meta.url), 'utf8')
+    const requests: string[] = []
+    await page.route('**/query', (route) => {
+      const { operationName, variables } = route.request().postDataJSON()
+      if (operationName === 'LessonDocuments') {
+        requests.push(variables.language)
+        const language = variables.language === 'zh-CN' ? 'zh-CN' : 'en-US'
+        return route.fulfill({ json: { data: { lessonDocuments: {
+          lesson: fixture('lesson.yaml'), locale: fixture(`locales/${language}.yaml`),
+        } } } })
+      }
+      return route.fulfill({ json: { data: { learning: { lessonCategories: [] } } } })
+    })
+    await page.route('**/learning-assets/document-profile/diagram.png', (route) => route.fulfill({
+      contentType: 'image/png',
+      body: readFileSync(new URL('../src/document_profile/fixtures/diagram.png', import.meta.url)),
+    }))
+
+    for (const sample of [
+      {
+        locale: 'en-US', title: 'Document profile', links: ['Lesson diagram', 'diagram reference'],
+        images: ['Lesson image', 'Reference image'], callout: 'Compare the examples',
+        next: 'Next', nextCallout: 'Review your notes', nextBody: 'Check that your notes include both formulas.',
+      },
+      {
+        locale: 'zh-CN', title: '文档示例', links: ['课程插图', '插图引用'],
+        images: ['课程图片', '引用图片'], callout: '比较示例',
+        next: '下一步', nextCallout: '检查笔记', nextBody: '确认笔记记下了两个公式。',
+      },
+    ]) {
+      await page.goto(`/learning/document-profile?lng=${sample.locale}`)
+      await expect(page.getByRole('heading', { name: sample.title })).toBeVisible()
+      const prose = page.locator('[data-markdown-root]')
+      await expect(prose.locator('pre code.language-python')).toContainText('print(')
+      await expect(prose.getByRole('table')).toBeVisible()
+      await expect(prose.locator('[data-markdown-inline-math] .katex')).toBeVisible()
+      await expect(prose.locator('.katex-display .katex')).toBeVisible()
+      await expect(prose.getByText(/\$x\^2\$/)).toBeVisible()
+      for (const name of sample.links) {
+        await expect(prose.getByRole('link', { name, exact: true })).toHaveAttribute('href', '/learning-assets/document-profile/diagram.png')
+      }
+      for (const name of sample.images) {
+        const image = prose.getByRole('img', { name, exact: true })
+        await expect(image).toHaveAttribute('src', '/learning-assets/document-profile/diagram.png')
+        await expect(image).toHaveJSProperty('naturalWidth', 156)
+      }
+      const button = prose.getByRole('button', { name: sample.callout })
+      await expect(button).toHaveAttribute('aria-expanded', 'false')
+      await button.press('Enter')
+      await expect(button).toHaveAttribute('aria-expanded', 'true')
+      await expect(prose.locator('p code')).toHaveText('{% math tex="x^2" /%}')
+
+      await page.getByRole('button', { name: sample.next, exact: true }).click()
+      const nextCallout = prose.getByRole('button', { name: sample.nextCallout })
+      await expect(nextCallout).toHaveAttribute('aria-expanded', 'false')
+      await expect(prose.getByText(sample.nextBody, { exact: true })).toBeHidden()
+      await nextCallout.press('Enter')
+      await expect(prose.getByText(sample.nextBody, { exact: true })).toBeVisible()
+    }
+    expect(requests).toContain('en-US')
+    expect(requests).toContain('zh-CN')
+  })
+
+  test('shows the existing Learning document error for an invalid profile reference', async ({ page }) => {
+    test.skip(!!process.env.PLAYWRIGHT_BASE_URL, 'uses the synthetic invalid Lesson')
+    const fixture = (file: string) =>
+      readFileSync(new URL(`../src/document_profile/fixtures/lesson-invalid/${file}`, import.meta.url), 'utf8')
+    await page.route('**/query', (route) => route.fulfill({ json: { data: {
+      lessonDocuments: { lesson: fixture('lesson.yaml'), locale: fixture('locales/en-US.yaml') },
+      learning: { lessonCategories: [] },
+    } } }))
+    await page.goto('/learning/invalid-profile?lng=en-US')
+    await expect(page.getByText(/lesson\.unsafe-markdown.*texts\.examples/)).toBeVisible()
+    await expect(page.locator('[data-markdown-root]')).toHaveCount(0)
+  })
+
   test('container handles locale fallback, malformed content, and unknown Lessons', async ({ page }) => {
     test.skip(!process.env.PLAYWRIGHT_BASE_URL, 'requires the mounted container fixture')
     await page.addInitScript(() => localStorage.setItem('i18nextLng', 'zh-CN'))

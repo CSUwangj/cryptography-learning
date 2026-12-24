@@ -1,8 +1,8 @@
 import React, { useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { Button, Card, H3, H4, Intent } from '@blueprintjs/core'
+import { Button, Callout, Card, H3, H4, Intent } from '@blueprintjs/core'
 import { useRouteMatch } from 'react-router-dom'
-import { Markdown } from './markdown/Markdown'
+import { CodeBlock, Markdown } from './markdown/Markdown'
 import styled from '@emotion/styled'
 import { Terminal } from 'terminal'
 import { contentWidth, Div } from 'ui'
@@ -41,10 +41,6 @@ const Container = styled.div`
     border-left: 3px solid var(--app-border);
     box-shadow: inset 0px 0px 2px 3px rgb(0 0 0 / 13%);
     border: 1px solid var(--app-border);
-  }
-  img {
-    height: auto;
-    max-width: 100%;
   }
 `
 
@@ -116,15 +112,17 @@ export const LabPage: React.FC = () => {
     const wsEndpoints = labDescription.wsEndpoints
     const tcpEndpoints = labDescription.tcpEndpoints
     return <>
-      <Markdown source={labDescription.content}></Markdown>
+      <Markdown
+        source={labDescription.content}
+        fallback={<Callout intent="danger" role="alert">{t('lab.descriptionError')}</Callout>}
+      />
       {
         !!tcpEndpoints.length && <TCPEndpointsContainer>
           {
             tcpEndpoints.map((endpoint, id) => {
-              const source = `\`\`\` bash\nnc ${endpoint.host} ${endpoint.port}\n\`\`\``
               return <TCPEndpointWrapper key={id}>
                 <H4>{t('lab.tcp_endpoint') + id.toString() + t('quote')}</H4>
-                <Markdown source={source} key={id}></Markdown>
+                <CodeBlock language="bash" value={`nc ${endpoint.host} ${endpoint.port}`} />
               </TCPEndpointWrapper>
             })
           }

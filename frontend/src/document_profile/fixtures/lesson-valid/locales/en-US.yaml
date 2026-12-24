@@ -1,0 +1,48 @@
+title: Document profile
+summary: Examples of authored Lesson prose.
+texts:
+  examples: |
+    {% callout title="Compare the examples" intent="primary" %}
+
+    The tag `{% math tex="x^2" /%}` stays literal in code.
+
+    {% /callout %}
+
+    ## Inspect the examples
+
+    Here is **ordinary prose** and an inline formula {% math tex="x^2" /%}.
+
+    ```math
+    x + y
+    ```
+
+    ```python
+    print("Example")
+    ```
+
+    | Name | Value |
+    | --- | --- |
+    | Example | 3 |
+
+    [Lesson diagram](assets/diagram.png) and [diagram reference][diagram].
+
+    **Inline image**
+
+    ![Lesson image](assets/diagram.png)
+
+    **Reference-style image (same file)**
+
+    ![Reference image][diagram]
+
+    [diagram]: <assets/diagram.png>
+
+    [External notes](https://example.test/notes) and [local fragment](#examples).
+
+    The old forms $x^2$, $$x+y$$ and ::: appear as text.
+
+  follow-up: |
+    {% callout title="Review your notes" intent="primary" %}
+
+    Check that your notes include both formulas.
+
+    {% /callout %}

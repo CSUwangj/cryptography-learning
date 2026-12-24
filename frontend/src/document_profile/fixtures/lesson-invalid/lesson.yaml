@@ -1,0 +1,9 @@
+version: 2
+id: invalid-profile
+default_locale: en-US
+inputs: {}
+constants: {}
+graphs: {}
+steps:
+  - id: examples
+    prose: examples

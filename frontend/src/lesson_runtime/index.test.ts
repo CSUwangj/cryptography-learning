@@ -15,8 +15,6 @@ import {
   createBrowserLessonSession,
   decodeLessonValue,
   lessonDefaultLocale,
-  lessonAssetUrl,
-  rewriteLessonAssets,
   validateLessonDocuments,
   validateLessonMarkdown,
   type LessonDocuments,
@@ -937,23 +935,51 @@ steps:
     }
   }, 60_000)
 
+  it('rejects forbidden Lesson prose with the locale file and scalar position', () => {
+    const documents = fixture()
+    const locale = documents.locales['en-US'].replace(
+      'XOR changes each bit selected by the mask.',
+      '{% if true %}This content is forbidden.{% /if %}',
+    )
+    const candidate = { ...documents, locales: { ...documents.locales, 'en-US': locale } }
+    expect(validateLessonDocuments(candidate)).toMatchObject({
+      ok: false,
+      diagnostics: [expect.objectContaining({
+        path: 'texts.introduction',
+        message: expect.stringContaining('if'),
+        span: { file: 'locales/en-US.yaml', line: 4, column: 17 },
+      })],
+    })
+  })
+
   it('accepts contained assets and HTTPS links while rejecting unsafe prose', () => {
     expect(validateLessonMarkdown(
       '# Intro\n![Diagram](assets/xor.png)\n[Reference](https://example.test/reference)',
       'texts.introduction',
     )).toEqual([])
-    expect(lessonAssetUrl('xor-intro', 'assets/xor.png')).toBe('/learning-assets/xor-intro/xor.png')
-    expect(rewriteLessonAssets('[image](<assets/xor.png>)\n[image]: assets/xor.png', 'xor-intro'))
-      .toBe('[image](/learning-assets/xor-intro/xor.png)\n[image]: /learning-assets/xor-intro/xor.png')
     expect(validateLessonMarkdown('<script>alert(1)</script>\n[bad](javascript:alert(1))', 'texts.introduction'))
       .toEqual(expect.arrayContaining([
         expect.objectContaining({ code: 'lesson.unsafe-markdown' }),
       ]))
-    expect(validateLessonMarkdown('[bad][url]\n[url]: http://example.test', 'texts.introduction'))
+    expect(validateLessonMarkdown('[bad][url]\n\n[url]: http://example.test', 'texts.introduction'))
       .toEqual(expect.arrayContaining([
         expect.objectContaining({ code: 'lesson.unsafe-markdown' }),
       ]))
     expect(validateLessonMarkdown('`<script>`', 'texts.introduction')).toEqual([])
+  })
+
+  it.each([
+    'http://example.test/diagram.png',
+    '../diagram.png',
+    'assets//diagram.png',
+    'assets/./diagram.png',
+    'assets/../diagram.png',
+    'assets/%2e%2e/diagram.png',
+    'assets/diagram.png?size=small',
+    'assets/diagram.png#preview',
+  ])('rejects %s in Lesson links and images', (destination) => {
+    const source = `[inline](<${destination}>) ![inline](<${destination}>)\n\n[link][target] ![image][target]\n\n[target]: <${destination}>`
+    expect(validateLessonMarkdown(source, 'texts.introduction')).toHaveLength(4)
   })
 
   it('rejects schema, binding, limit, and Catalog errors', () => {

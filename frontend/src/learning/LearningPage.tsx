@@ -11,7 +11,6 @@ import {
   createBrowserLessonSession,
   lessonDefaultLocale,
   lessonDiagnosticCodes,
-  rewriteLessonAssets,
   type BrowserLessonSession,
   type LessonDocuments as RuntimeLessonDocuments,
   type LessonSessionState,
@@ -305,7 +304,7 @@ const LessonView: React.FC = () => {
 
   if (load.status === 'loading') return <Spinner aria-label={t('learning.loadingLesson')} />
   if (load.status === 'not-found') return <NotFound />
-  if (load.status === 'error') return <Callout intent="danger">{load.diagnostics.map((item) => <p key={`${item.code}-${item.path}`}>{diagnosticText(item, t)}</p>)}</Callout>
+  if (load.status === 'error') return <Callout intent="danger">{load.diagnostics.map((item, index) => <p key={`${item.code}-${item.path}-${index}`}>{diagnosticText(item, t)}</p>)}</Callout>
 
   const current = session.current!
   const state = load.state
@@ -352,7 +351,7 @@ const LessonView: React.FC = () => {
     <div className="learning-prose">
       <H2>{locale.title}</H2>
       <p>{locale.summary}</p>
-      {step.prose && <Markdown source={rewriteLessonAssets(locale.texts[step.prose] ?? '', lessonId)} />}
+      {step.prose && <Markdown key={step.id} source={locale.texts[step.prose] ?? ''} lessonId={lessonId} />}
     </div>
     {step.bitFlip && state.bitFlips[step.id] && <fieldset>
       <legend>{t('learning.oneBitChange')}</legend>

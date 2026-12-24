@@ -94,7 +94,7 @@
         "v2-unsupported": "This feature is not supported by Lesson version 2.",
         "unknown-constant": "The referenced constant is not declared.",
         "invalid-constant-use": "Table constants can only be used as operation parameters.",
-        "unsafe-markdown": "Lesson prose contains unsupported HTML or links."
+        "unsafe-markdown": "The Lesson contains invalid prose."
       },
       "overlay": {
         "not-round-key": "A schedule anchor must be an exported round-key output.",
@@ -245,6 +245,7 @@
     "etc-contact": "You really can give a help hand at CSUwangj@protonmail.com."
   },
   "lab": {
+    "descriptionError": "The Lab description could not be displayed.",
     "ws_endpoint": "Web Endpoint ",
     "tcp_endpoint": "Raw TCP Endpoint ",
     "clear": "Clear"

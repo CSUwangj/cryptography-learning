@@ -1,60 +1,55 @@
-import React, { useMemo, useState, type PropsWithChildren } from 'react'
+import React, { useState, type PropsWithChildren } from 'react'
 import classNames from 'classnames'
-import { Classes, Intent, IconName, MaybeElement, Icon, IconSize, H4 } from '@blueprintjs/core'
+import { Classes, H4, Icon, IconSize, type IconName, type Intent } from '@blueprintjs/core'
 import styled from '@emotion/styled'
 import { getIconName } from './getIconName'
 import { applicationIcons } from 'ui'
 
-const TransitionDiv = styled.div`
+const Container = styled.div`
   margin-top: 20px;
-  transition: all 0.2s ease-in-out;
-  div {
-    transition: height 0.2s ease-in-out;
-  }
+`
+
+const Body = styled.div`
+  margin-block-start: 8px;
 `
 
 const Button = styled.button`
-  font-size: 100;
+  align-items: baseline;
+  background: none;
   border: 0;
-  padding: 0;
-  background: unset;
+  color: inherit;
   cursor: pointer;
+  display: flex;
+  font: inherit;
+  gap: 8px;
+  justify-content: space-between;
+  padding: 0;
+  text-align: start;
   width: 100%;
-  text-align: unset;
-  outline: none;
-`
-
-const RightIconWrapper = styled.div`
-  position: absolute;
-  right: 10px;
-  top: 13px;
 `
 
 type CalloutProps = {
-  alwaysOpen?: boolean
-  title?: string
-  intent?: Intent
-  icon?: IconName | MaybeElement
+  title: string
+  intent: Intent
+  icon?: IconName
 }
 
-export const Callout: React.FC<PropsWithChildren<CalloutProps>> = ({alwaysOpen, title, intent, icon, children}) => {
+export const Callout: React.FC<PropsWithChildren<CalloutProps>> = ({ title, intent, icon, children }) => {
   const iconName = getIconName(icon, intent)
-  const classes  = classNames(
+  const [open, setOpen] = useState(false)
+  const classes = classNames(
     Classes.CALLOUT,
     Classes.intentClass(intent),
     { [Classes.CALLOUT_ICON]: iconName != null },
   )
-  const [ isOpen, setOpen ] = useState(false)
-  const toggleIcon = useMemo(() => isOpen ? applicationIcons.control.expanded : applicationIcons.control.collapsed, [isOpen])
-
-  return <TransitionDiv className={classes}>
-    {iconName && <Icon icon={iconName} size={IconSize.LARGE} />}
-    {title && alwaysOpen ? <H4>{title}</H4> : <Button onClick={() => setOpen(!isOpen)}>
-      <H4>{title}</H4>
-      <RightIconWrapper>
-        <Icon icon={toggleIcon}></Icon>
-      </RightIconWrapper>
-    </Button>}
-    {(alwaysOpen || isOpen) && children}
-  </TransitionDiv>
+  return <Container className={classes}>
+    {iconName && <Icon icon={iconName} size={IconSize.LARGE} aria-hidden />}
+    <H4>
+      <Button type="button" aria-expanded={open} onClick={() => setOpen((wasOpen) => !wasOpen)}>
+        <span>{title}</span>
+        <Icon icon={open ? applicationIcons.control.expanded : applicationIcons.control.collapsed} aria-hidden />
+      </Button>
+    </H4>
+    {open && <Body>{children}</Body>}
+  </Container>
 }

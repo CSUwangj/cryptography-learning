@@ -23,6 +23,8 @@ source links.
 
 The [public v1.3 content validator](docs/content-validator.md) checks Lesson
 directories and Lab Markdown files with a standalone Node package.
+Use the [document authoring guide](docs/document-authoring.md) for the Markdoc
+profile supported by the current source.
 
 ## Add an Operation
 
