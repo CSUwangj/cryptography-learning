@@ -32,7 +32,7 @@ class TestPlanTest(unittest.TestCase):
                 "frontend_lint", "frontend_typecheck", "frontend-tests",
                 "browser_overlay", "browser_spn-cipher",
             ], ["src/app/i18n/noEmbeddedUiResources.test.ts"]),
-            (["frontend/demos/SpnV2Demo.tsx"], [
+            (["frontend/demos/teachingSpnV2Lesson.ts"], [
                 "frontend_lint", "frontend_typecheck", "frontend-tests", "browser_teaching-spn-v2-demo",
             ], ["src/app/i18n/noEmbeddedUiResources.test.ts", "src/lesson_runtime/index.test.ts", "src/visualizers/spnCipher.test.tsx"]),
             (["frontend/e2e/local-run.spec.ts"], [
@@ -72,7 +72,7 @@ class TestPlanTest(unittest.TestCase):
             "frontend/src/app/home/HomePage.tsx",
             "frontend/src/practice/map.test.ts",
             "frontend/src/lesson_runtime/fixture/aes192-first-round.ts",
-            "frontend/demos/UiOptimizationPrototype.tsx",
+            "frontend/demos/LearningDemo.tsx",
             "frontend/e2e/learning.spec.ts",
             "frontend/scripts/playwright-server.mjs",
             "frontend/vite.config.mts",
@@ -199,7 +199,7 @@ class TestPlanTest(unittest.TestCase):
             "frontend/src/app/home/HomePage.tsx",
             "frontend/src/app/App.css",
             "frontend/src/app/i18n/locales/en-US/demos.json",
-            "frontend/demos/LearningShellPrototype.tsx",
+            "frontend/demos/main.tsx",
             "frontend/e2e/aes-cipher-demo.spec.ts",
         ):
             with self.subTest(path=path):
@@ -294,46 +294,32 @@ class TestPlanTest(unittest.TestCase):
                     "src/app/i18n/noEmbeddedUiResources.test.ts",
                 ])
 
-    def test_registered_ui_prototype_records_demo_browser_omission(self):
-        for path in (
-            "frontend/demos/UiOptimizationPrototype.tsx",
-            "frontend/demos/LearningShellPrototype.tsx",
-            "frontend/demos/Aes192OverlayPrototype.tsx",
-            "frontend/demos/aes192OverlayPrototypeData.ts",
-            "frontend/demos/uiOptimizationPrototypeFixture.ts",
-        ):
+    def test_learning_demo_entry_and_catalog_select_supported_browser_consumers(self):
+        for path in ("frontend/demos/main.tsx", "frontend/demos/LearningDemo.tsx"):
             with self.subTest(path=path):
                 plan = test_plan.plan_paths([path])
-                self.assertNotIn("demo_browser", {item["id"] for item in plan["checks"]})
-                self.assertEqual(plan["omissions"], [{
-                    "id": "demo_browser",
-                    "status": "not-run",
-                    "reason": "registered UI prototype does not change the real demo contract",
-                }])
-                self.assertIn("frontend-tests", {item["id"] for item in plan["checks"]})
+                checks = {item["id"]: item["argv"] for item in plan["checks"]}
+                self.assertEqual(checks["demo_browser"][-1], "e2e/visualizers.spec.ts")
+                for spec in (
+                    "caesar-demo", "teaching-spn-v2-demo", "sliding-window",
+                    "classical-v2", "generic-comparison", "data-avalanche",
+                    "key-avalanche", "key-change-demo",
+                ):
+                    self.assertEqual(checks[f"browser_{spec}"][-1], f"e2e/{spec}.spec.ts")
+                self.assertIn("src/learning/LearningPage.i18n.test.tsx", checks["frontend-tests"])
+                self.assertEqual(plan["omissions"], [])
 
-    def test_real_demo_and_prototype_paths_union_checks_and_suppress_omission(self):
-        real = test_plan.plan_paths(["frontend/demos/aes128CipherLesson.ts"])
-        real_ids = {item["id"] for item in real["checks"]}
-        self.assertTrue({"demo_browser", "frontend-tests", "frontend_typecheck"} <= real_ids)
-
-        mixed = test_plan.plan_paths([
-            "frontend/demos/UiOptimizationPrototype.tsx",
-            "frontend/demos/aes128CipherLesson.ts",
-        ])
-        mixed_ids = {item["id"] for item in mixed["checks"]}
-        self.assertIn("demo_browser", mixed_ids)
-        self.assertEqual(mixed["omissions"], [])
-        self.assertTrue(any("runtime demos" in reason for item in mixed["checks"] if item["id"] == "demo_browser" for reason in item["reasons"]))
-
-        component = test_plan.plan_paths(["frontend/demos/AesCipherDemo.tsx"])
-        selected = next(item["argv"] for item in component["checks"] if item["id"] == "frontend-tests")
-        self.assertIn("demos/AesCipherDemo.test.tsx", selected)
+    def test_sliding_window_lesson_selects_its_browser_and_unit_consumers(self):
+        plan = test_plan.plan_paths(["frontend/demos/slidingWindowLesson.ts"])
+        checks = {item["id"]: item["argv"] for item in plan["checks"]}
+        self.assertEqual(checks["browser_sliding-window"][-1], "e2e/sliding-window.spec.ts")
+        self.assertIn("demos/slidingWindowLesson.test.ts", checks["frontend-tests"])
+        self.assertIn("demos/SlidingWindowDemo.test.tsx", checks["frontend-tests"])
 
     def test_demo_test_change_runs_only_that_test_and_shared_guards(self):
         for path in (
-            "frontend/demos/AesCipherDemo.language.test.tsx",
-            "frontend/demos/aes192OverlayPrototypeData.test.ts",
+            "frontend/demos/slidingWindowLesson.test.ts",
+            "frontend/demos/SlidingWindowDemo.test.tsx",
         ):
             with self.subTest(path=path):
                 checks = {item["id"]: item for item in test_plan.plan_paths([path])["checks"]}
@@ -360,7 +346,7 @@ class TestPlanTest(unittest.TestCase):
         for shared in ("frontend/demos/main.tsx", "frontend/src/visualizers/RenderHost.tsx"):
             with self.subTest(shared=shared):
                 checks = {item["id"]: item for item in test_plan.plan_paths([
-                    "frontend/demos/AesCipherDemo.language.test.tsx",
+                    "frontend/demos/slidingWindowLesson.test.ts",
                     "frontend/src/lesson_runtime/fixture/aes192-first-round.ts",
                     shared,
                 ])["checks"]}
@@ -368,7 +354,7 @@ class TestPlanTest(unittest.TestCase):
                     "npx", "playwright", "test", "--project=chromium", "e2e/visualizers.spec.ts",
                 ])
                 self.assertTrue({"browser_overlay", "browser_spn-cipher", "frontend_typecheck"} <= set(checks))
-                self.assertIn("demos/AesCipherDemo.language.test.tsx", checks["frontend-tests"]["argv"])
+                self.assertIn("demos/slidingWindowLesson.test.ts", checks["frontend-tests"]["argv"])
 
     def test_first_round_helper_and_changed_consumers_skip_unrelated_units(self):
         checks = {item["id"]: item for item in test_plan.plan_paths([
@@ -400,19 +386,18 @@ class TestPlanTest(unittest.TestCase):
                 path = repo / name
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.touch()
-            for path in ("frontend/demos/SpnV2Demo.tsx", "frontend/demos/teachingSpnV2Lesson.ts"):
-                with self.subTest(path=path):
-                    checks = {item["id"]: item for item in test_plan.plan_paths([path], repo=repo)["checks"]}
-                    self.assertNotIn("demo_browser", checks)
-                    self.assertEqual(checks["browser_teaching-spn-v2-demo"]["argv"], [
-                        "npx", "playwright", "test", "--project=chromium", "e2e/teaching-spn-v2-demo.spec.ts",
-                    ])
-                    self.assertEqual(checks["frontend-tests"]["argv"][5:], [
-                        "src/app/i18n/noEmbeddedUiResources.test.ts",
-                        "src/lesson_runtime/index.test.ts",
-                        "src/visualizers/spnCipher.test.tsx",
-                    ])
-                    self.assertIn("frontend_typecheck", checks)
+            path = "frontend/demos/teachingSpnV2Lesson.ts"
+            checks = {item["id"]: item for item in test_plan.plan_paths([path], repo=repo)["checks"]}
+            self.assertNotIn("demo_browser", checks)
+            self.assertEqual(checks["browser_teaching-spn-v2-demo"]["argv"], [
+                "npx", "playwright", "test", "--project=chromium", "e2e/teaching-spn-v2-demo.spec.ts",
+            ])
+            self.assertEqual(checks["frontend-tests"]["argv"][5:], [
+                "src/app/i18n/noEmbeddedUiResources.test.ts",
+                "src/lesson_runtime/index.test.ts",
+                "src/visualizers/spnCipher.test.tsx",
+            ])
+            self.assertIn("frontend_typecheck", checks)
 
     def test_teaching_spn_mapping_keeps_shared_browser_regressions(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -430,37 +415,10 @@ class TestPlanTest(unittest.TestCase):
 
     def test_teaching_spn_demo_without_dedicated_browser_uses_generic_checks(self):
         with tempfile.TemporaryDirectory() as directory:
-            for path in ("frontend/demos/SpnV2Demo.tsx", "frontend/demos/teachingSpnV2Lesson.ts"):
-                with self.subTest(path=path):
-                    checks = {item["id"]: item for item in test_plan.plan_paths([path], repo=Path(directory))["checks"]}
-                    self.assertIn("demo_browser", checks)
-                    self.assertNotIn("browser_teaching-spn-v2-demo", checks)
-
-    def test_prototype_and_real_visualizer_change_select_demo_browser(self):
-        plan = test_plan.plan_paths([
-            "frontend/demos/UiOptimizationPrototype.tsx",
-            "frontend/src/visualizers/index.ts",
-        ])
-        self.assertIn("demo_browser", {item["id"] for item in plan["checks"]})
-        self.assertEqual(plan["omissions"], [])
-
-    def test_prototype_and_real_runtime_compiler_change_select_demo_browser(self):
-        plan = test_plan.plan_paths([
-            "frontend/demos/UiOptimizationPrototype.tsx",
-            "frontend/src/lesson_runtime/compiler.ts",
-        ])
-        self.assertIn("demo_browser", {item["id"] for item in plan["checks"]})
-        self.assertEqual(plan["omissions"], [])
-
-    def test_unregistered_demo_paths_keep_browser_coverage(self):
-        for path in (
-            "frontend/demos/aes128CipherLesson.ts",
-            "frontend/demos/KeyExpansionPrototype.tsx",
-        ):
-            with self.subTest(path=path):
-                plan = test_plan.plan_paths([path])
-                self.assertIn("demo_browser", {item["id"] for item in plan["checks"]})
-                self.assertEqual(plan["omissions"], [])
+            path = "frontend/demos/teachingSpnV2Lesson.ts"
+            checks = {item["id"]: item for item in test_plan.plan_paths([path], repo=Path(directory))["checks"]}
+            self.assertIn("demo_browser", checks)
+            self.assertNotIn("browser_teaching-spn-v2-demo", checks)
 
     def test_prototype_documentation_does_not_select_runtime_checks(self):
         plan = test_plan.plan_paths(["frontend/demos/UI_OPTIMIZATION_PROTOTYPE.md"])
@@ -577,14 +535,6 @@ class TestPlanTest(unittest.TestCase):
         })
         self.assertIn("browser_parallel_regressions", {item["id"] for item in plan["checks"]})
 
-    def test_merged_real_demo_check_is_not_reported_as_prototype_omission(self):
-        plan = test_plan.plan_paths([
-            "frontend/demos/UiOptimizationPrototype.tsx",
-            "frontend/e2e/visualizers.spec.ts",
-            "frontend/src/visualizers/index.ts",
-        ])
-        self.assertEqual(plan["omissions"], [])
-
     def test_dependency_edges_and_toolchain_fallbacks(self):
         cases = {
             "backend/apps/completion-relay/src/lib.rs": {"relay", "relay_fmt", "relay_clippy"},
@@ -597,7 +547,7 @@ class TestPlanTest(unittest.TestCase):
             "baseline/tests/test_http_spa.py": {"image_smoke"},
             "baseline/terminal/ws_protocol.py": {"image_acceptance"},
             "frontend/demos/example.ts": {"frontend-tests", "demo_browser"},
-            "frontend/demos/AesCipherDemo.tsx": {"frontend-tests", "frontend_typecheck", "demo_browser"},
+            "frontend/demos/LearningDemo.tsx": {"frontend-tests", "frontend_typecheck", "demo_browser"},
             "frontend/e2e/web-tier.spec.ts": {"image_acceptance"},
             "frontend/e2e/completion-records.spec.ts": {"completion_acceptance"},
             "frontend/e2e/crypto-graph-worker.spec.ts": {"browser_crypto-graph-worker"},
@@ -767,20 +717,6 @@ class LocalPreviewTest(unittest.TestCase):
             self.assertIn(f"command: {shlex.join(item['argv'])}\n", explanation)
             for reason in item["reasons"]:
                 self.assertIn(f"      - {reason}\n", explanation)
-
-    def test_registered_prototype_explains_its_intentional_omission(self):
-        self.change("frontend/demos/UiOptimizationPrototype.tsx")
-        explanation = self.preview("--explain")
-        self.assertIn("Intentional omissions (1):", explanation)
-        self.assertIn("  - demo_browser: not-run\n", explanation)
-        self.assertIn("registered UI prototype does not change the real demo contract", explanation)
-        self.assertNotIn("  - demo_browser\n", explanation)
-        self.assertIn("  - frontend-tests\n", explanation)
-        self.change("frontend/src/visualizers/index.ts")
-        mixed = self.preview("--explain")
-        self.assertIn("  - demo_browser\n", mixed)
-        self.assertIn("Intentional omissions (0):", mixed)
-        self.assertNotIn("  - demo_browser: not-run\n", mixed)
 
     def test_mixed_explanation_keeps_configured_env_and_merged_browser_reasons(self):
         paths = [

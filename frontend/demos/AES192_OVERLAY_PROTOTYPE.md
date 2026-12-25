@@ -10,21 +10,10 @@ The prototype's independent styling is not a production acceptance baseline.
 This delivery covers the AES-192 overlay slice only; the separate Learning Shell
 preview and phases P1-P5 are not implemented.
 
-## Run
-
-From the repository root, with the pinned Node toolchain:
-
-```sh
-fish -lc 'cd frontend; and nvm use; and npm run prototype:aes192'
-```
-
-Open `http://127.0.0.1:4180/testaescipher?prototype=overlay&variant=D` for the
-selected interaction. A/B/C remain available for comparison.
-The focused D decision session does not reopen A/B/C.
-Vite chooses another port if 4180 is already occupied; use the printed address.
-
-The existing AES demo route hosts the prototype only with `prototype=overlay` in
-development. The production app and default AES demo remain unchanged.
+The prototype retired in [#163](https://github.com/CSUWangj/cryptography-learning/issues/163).
+This record describes the historical preview. See the [demo instructions](../README.md#npm-run-demos)
+for the current Learning catalog. The [previous revision](https://github.com/CSUWangj/cryptography-learning/blob/90f3c4d7d3713a1d1b194512ce8769a3b746f73d/frontend/demos/AES192_OVERLAY_PROTOTYPE.md)
+preserves the old preview setup.
 
 | Variant | Surface | Schedule key alignment |
 | --- | --- | --- |

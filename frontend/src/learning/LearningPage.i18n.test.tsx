@@ -8,7 +8,7 @@ import { of } from 'rxjs'
 import i18n from '../app/i18n'
 import { LearningPage } from './index'
 import { compileLesson, createBrowserLessonSession } from '../lesson_runtime'
-import type { Diagnostic } from '../crypto_graph'
+import { executeWorkerRequest, type Diagnostic } from '../crypto_graph'
 
 const lesson = `version: 1
 id: locale-split
@@ -44,57 +44,145 @@ it.each([
   expect(t('learning.runtime.inputType')).toBe(inputType)
 })
 
-it.each(['lesson-invalid-input', 'inputType'])('retains unknown %s diagnostics and source metadata through mounted language changes', async (code) => {
-  const unknown: Diagnostic = {
-    code, message: 'External $t(learning.policy.preserve) {{unchanged}} <message>&', path: 'external.path',
-    span: { file: 'external.yaml', line: 7, column: 11 }, details: { request: 17, retained: true },
-  }
-  const original = structuredClone(unknown)
+const executionLesson = `version: 2
+id: locale-split
+default_locale: en-US
+inputs:
+  original: {type: {family: bits, size: 16}, encoding: hex, default: "0x1234"}
+  replacement: {type: {family: bits, size: 16}, encoding: hex, default: "0xabcd"}
+constants: {}
+graphs:
+  source:
+    nodes:
+      - {id: value, operation: core.source@1, parameters: {type: {family: bits, size: 16}}}
+    outputs: [{node: value, port: value}]
+steps:
+  - id: experiment
+    execute: {graph: source, bindings: {value.value: {input: original}}}
+`
+
+const renderExecutionLesson = (document: string) => {
+  const client = new ApolloClient({
+    cache: new InMemoryCache(),
+    link: new ApolloLink((operation) => of({ data: operation.operationName === 'LearningCatalog'
+      ? { learning: { lessonCategories: [] } }
+      : { lessonDocuments: { lesson: document, locale: content } },
+    })),
+  })
+  render(<ApolloProvider client={client}><MemoryRouter initialEntries={['/learning/locale-split']}><OverlaysProvider>
+    <LearningPage />
+  </OverlaysProvider></MemoryRouter></ApolloProvider>)
+}
+
+const executionWorker = (respond = executeWorkerRequest) => {
+  const requests: string[] = []
   class WorkerStub {
     private listener?: (event: MessageEvent<unknown>) => void
     addEventListener(type: string, listener: (event: MessageEvent<unknown>) => void): void {
       if (type === 'message') this.listener = listener
     }
-    postMessage(request: { requestId: string }): void {
-      queueMicrotask(() => this.listener?.({ data: { requestId: request.requestId, kind: 'diagnostic', diagnostics: [unknown] } } as MessageEvent<unknown>))
+    postMessage(request: Parameters<typeof executeWorkerRequest>[0]): void {
+      requests.push(request.requestId)
+      queueMicrotask(() => this.listener?.({ data: respond(request) } as MessageEvent<unknown>))
     }
     terminate(): void {}
   }
   globalThis.Worker = WorkerStub as unknown as typeof Worker
-  const executionLesson = lesson.replace('graphs: {}', `graphs:
-  source:
-    nodes:
-      - {id: value, operation: core.source@1, parameters: {type: {family: bits, size: 8}}}
-    outputs: [{node: value, port: value}]`)
-    .split('    bit_flip:')[0]
-    .replace('    prose: intro', '    prose: intro\n    execute: {graph: source, bindings: {value.value: {input: plaintext}}}')
+  return requests
+}
+
+it.each([
+  ['operation-failed', 'Operation execution failed.', '操作执行失败。'],
+  ['execution.node-limit', 'The expanded graph exceeds the node limit.', '展开的图超出节点数量限制。'],
+  ...['lesson-invalid-input', 'inputType', 'lesson', 'constructor', '__proto__', 'toString', 'runtime.custom-failure', 'external.failure']
+    .map((code): [string, undefined, undefined] => [code, undefined, undefined]),
+] satisfies [string, string | undefined, string | undefined][])('re-presents %s without re-executing or changing the diagnostic payload', async (code, en, zh) => {
+  const failure: Diagnostic = {
+    code,
+    message: 'External $t(learning.policy.preserve) {{unchanged}} <message>&',
+    path: 'external.path',
+    span: { file: 'external.yaml', line: 7, column: 11 },
+    details: { request: 17, retained: true },
+  }
+  const original = structuredClone(failure)
+  const requests = executionWorker((request) => ({
+    requestId: request.requestId, kind: 'diagnostic', diagnostics: [failure],
+  }))
   const documents = { lesson: executionLesson, locales: { 'en-US': content } }
   const created = createBrowserLessonSession(documents, 'en-US', i18n.getFixedT('en-US', 'translations'))
   if (!created.ok) throw new Error(JSON.stringify(created.diagnostics))
   try {
     await created.value.enter()
     expect(created.value.state().executionDiagnostics.experiment).toEqual(original)
-    const client = new ApolloClient({
-      cache: new InMemoryCache(),
-      link: new ApolloLink((operation) => of({ data: operation.operationName === 'LearningCatalog'
-        ? { learning: { lessonCategories: [] } }
-        : { lessonDocuments: { lesson: executionLesson, locale: content } },
-      })),
-    })
-    render(<ApolloProvider client={client}><MemoryRouter initialEntries={['/learning/locale-split']}><OverlaysProvider>
-      <LearningPage />
-    </OverlaysProvider></MemoryRouter></ApolloProvider>)
-    for (const [language, location] of [['en-US', 'at'], ['zh-CN', '位置'], ['fr-FR', 'at']]) {
+    renderExecutionLesson(executionLesson)
+    await screen.findByText((text) => text.startsWith(`${code}:`))
+    expect(requests).toHaveLength(2)
+    const completed = [...requests]
+    for (const [language, location, summary] of [['zh-CN', '位置', zh], ['en-US', 'at', en], ['fr-FR', 'at', en]] as const) {
       await act(async () => { await i18n.changeLanguage(language) })
       const row = await screen.findByText((text) => text.startsWith(`${code}:`))
-      expect(row.textContent).toBe(`${code}: ${original.message} (external.path) ${location} external.yaml:7:11`)
+      expect(row.textContent).toBe(`${code}: ${summary ?? original.message} (external.path) ${location} external.yaml:7:11`)
       expect(created.value.updateDocuments(documents, language, i18n.getFixedT(language, 'translations')).ok).toBe(true)
       expect(created.value.state().executionDiagnostics.experiment).toEqual(original)
+      expect(requests).toEqual(completed)
     }
-    expect(unknown).toEqual(original)
+    expect(failure).toEqual(original)
   } finally {
     created.value.dispose()
   }
+})
+
+it('retains a Worker input-limit diagnostic and its details across locale updates', async () => {
+  const requests = executionWorker()
+  const documents = {
+    lesson: executionLesson.replace('steps:', 'limits: {inputBytes: 1}\nsteps:'),
+    locales: { 'en-US': content },
+  }
+  const created = createBrowserLessonSession(documents, 'zh-CN', i18n.getFixedT('zh-CN', 'translations'))
+  if (!created.ok) throw new Error(JSON.stringify(created.diagnostics))
+  try {
+    await created.value.enter()
+    const failure = created.value.state().executionDiagnostics.experiment
+    expect(failure).toMatchObject({
+      code: 'execution.input-limit',
+      message: 'Execution input exceeds the input limit.',
+      path: 'inputs',
+      details: { limit: 1, actual: 2 },
+    })
+    for (const language of ['en-US', 'fr-FR', 'zh-CN']) {
+      expect(created.value.updateDocuments(documents, language, i18n.getFixedT(language, 'translations')).ok).toBe(true)
+      expect(created.value.state().executionDiagnostics.experiment).toEqual(failure)
+    }
+    expect(requests).toHaveLength(1)
+  } finally {
+    created.value.dispose()
+  }
+})
+
+it('keeps a previous Step result while correcting another input in the current language', async () => {
+  const requests = executionWorker()
+  renderExecutionLesson(`${executionLesson}  - id: edit
+    inputs: [{input: replacement, prompt: source}]
+  - id: publish
+    execute: {graph: source, bindings: {value.value: {input: replacement}}}
+`)
+  expect(await screen.findByRole('table', { name: 'Graph outputs' })).toHaveTextContent('0x1234')
+  fireEvent.click(screen.getByRole('button', { name: 'Next' }))
+  const draft = await screen.findByRole('textbox', { name: 'Authored plaintext' })
+  fireEvent.change(draft, { target: { value: 'zz' } })
+  await act(async () => { await i18n.changeLanguage('zh-CN') })
+  expect(await screen.findByText('输入不符合声明的类型和编码。')).toBeVisible()
+  expect(draft).toHaveValue('zz')
+  fireEvent.click(screen.getByRole('button', { name: '上一步' }))
+  expect(await screen.findByRole('table', { name: '图输出' })).toHaveTextContent('0x1234')
+  expect(requests).toHaveLength(1)
+  fireEvent.click(screen.getByRole('button', { name: '下一步' }))
+  const retainedDraft = await screen.findByRole('textbox', { name: /Authored plaintext/ })
+  expect(retainedDraft).toHaveValue('zz')
+  fireEvent.change(retainedDraft, { target: { value: '0x5678' } })
+  fireEvent.click(screen.getByRole('button', { name: '下一步' }))
+  expect(await screen.findByRole('table', { name: '图输出' })).toHaveTextContent('0x5678')
+  expect(requests).toHaveLength(2)
 })
 
 it('localizes diagnostic location copy while preserving source coordinates', async () => {

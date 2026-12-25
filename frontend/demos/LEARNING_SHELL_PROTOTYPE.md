@@ -4,21 +4,10 @@ Throwaway evidence for [#95 P0-A5/A6](https://github.com/CSUWangj/cryptography-l
 Question: do the real Shell's Learning navigation, long localized titles and
 prose/trace spacing work together on desktop and narrow screens?
 
-## Run
-
-From `frontend`, activate its pinned Node version and run:
-
-```sh
-npm run prototype:learning-shell
-```
-
-- English: <http://127.0.0.1:4181/learning/aes-192-long?prototype=shell&lang=en-US>
-- Chinese: <http://127.0.0.1:4181/learning/aes-192-long?prototype=shell&lang=zh-CN>
-- Catalog: <http://127.0.0.1:4181/learning?prototype=shell&lang=en-US>
-
-Vite selects another port if 4181 is occupied; use the printed port. The entry
-exists only in the development demo runner. The production route tree does not
-import it. On this machine use Fish and `nvm use` before Node commands.
+The prototype retired in [#163](https://github.com/CSUWangj/cryptography-learning/issues/163).
+This record describes the historical preview. See the [demo instructions](../README.md#npm-run-demos)
+for the current Learning catalog. The [previous revision](https://github.com/CSUWangj/cryptography-learning/blob/90f3c4d7d3713a1d1b194512ce8769a3b746f73d/frontend/demos/LEARNING_SHELL_PROTOTYPE.md)
+preserves the old preview setup.
 
 ## Accepted preview and fixture boundary
 
@@ -61,18 +50,8 @@ import it. On this machine use Fish and `nvm use` before Node commands.
 
 ## Verification
 
-The runnable browser check is `demos/learning-shell.browser.mjs`:
-
-```sh
-node demos/learning-shell.browser.mjs
-```
-
-Use `PROTOTYPE_ORIGIN` for a different local port. If Playwright's default Chromium
-is unavailable, set `PLAYWRIGHT_CHROMIUM_EXECUTABLE` to an installed executable.
-The check exercises both locales, desktop/narrow navigation, full-title wrapping,
-keyboard activation and dismissal, catalog routes, trace scrolling/selection,
-language changes, existing destination navigation, and adjustable spacing.
-It writes local screenshots to `/tmp/learning-shell-{en-US,zh-CN}-{1440,320}*.png`.
+The [historical browser script](https://github.com/CSUWangj/cryptography-learning/blob/90f3c4d7d3713a1d1b194512ce8769a3b746f73d/frontend/demos/learning-shell.browser.mjs)
+checked locales, navigation, keyboard interaction, trace selection and spacing.
 
 Initial preview verification on 2026-10-13:
 
@@ -135,7 +114,6 @@ and demos use shorter names, such as `AES-192 cipher` / `AES-192 密码` and
 `AES-128 comparison and avalanche` / `AES-128 比较与雪崩`. The long title is a
 stress fixture, not representative observed content. No private content was
 inspected and no maximum title length or separate menu title was approved.
-For a normal-length title, open `/learning/aes-128?prototype=shell&lang=zh-CN`.
 
 On 2026-10-13 the maintainer explicitly
 [accepted the current implementation, including long-text presentation](https://github.com/CSUwangj/cryptography-learning/issues/94#issuecomment-6155016469).

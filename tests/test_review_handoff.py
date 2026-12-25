@@ -485,13 +485,13 @@ class ReviewHandoffTest(unittest.TestCase):
         self.assertFalse(output.is_relative_to(self.repo))
         self.assertIn("Snapshot ID:", result.stdout)
 
-    def test_packet_preserves_planner_omissions(self):
-        self.stage("frontend/demos/UiOptimizationPrototype.tsx")
+    def test_packet_freezes_the_supported_demo_entry_plan(self):
+        self.stage("frontend/demos/main.tsx")
         self.create()
         data = self.data()
         self.assertEqual(data["omissions"], data["plan"]["omissions"])
-        self.assertEqual(data["omissions"][0]["status"], "not-run")
-        self.assertEqual(data["omissions"][0]["id"], "demo_browser")
+        self.assertEqual(data["omissions"], [])
+        self.assertIn("browser_caesar-demo", {check["id"] for check in data["plan"]["checks"]})
 
     def test_legacy_schema_one_packet_without_omissions_remains_readable(self):
         self.stage("docs/agents/target.md")

@@ -13,9 +13,6 @@ const modules = new Set(readdirSync(sourceRoot, { withFileTypes: true })
 // Existing importer/specifier edges only; new targets and importers still fail.
 // Additional uses of a recorded edge remain allowed. Remove entries when their imports disappear.
 const legacyImports = {
-  'demos/Aes192OverlayPrototype.tsx': ['../src/ui/learning'],
-  'demos/AesCipherDemo.language.test.tsx': ['../src/app/i18n'],
-  'demos/AesCipherDemo.test.tsx': ['../src/app/i18n'],
   'demos/LearningDemo.tsx': [
     '../src/lesson_runtime/fixture/aes128-v2-locales/en-US.yaml?raw',
     '../src/lesson_runtime/fixture/aes128-v2-locales/zh-CN.yaml?raw',
@@ -27,38 +24,8 @@ const legacyImports = {
     '../src/lesson_runtime/fixture/aes256-v2-locales/zh-CN.yaml?raw',
     '../src/lesson_runtime/fixture/aes256-v2.yaml?raw',
   ],
-  'demos/ComparisonPrototype.tsx': [
-    '../src/app/App.css',
-    '../src/ui/learning',
-  ],
-  'demos/KeyExpansionPrototype.test.tsx': ['../src/app/i18n'],
-  'demos/KeyExpansionPrototype.tsx': ['../src/ui/learning'],
-  'demos/LearningShellPrototype.tsx': [
-    '../src/app/App.css',
-    '../src/app/i18n',
-    '../src/app/shell/Shell',
-    '../src/ui/learning',
-  ],
   'demos/SlidingWindowDemo.test.tsx': ['../src/app/i18n'],
-  'demos/SlidingWindowDemo.tsx': ['../src/app/App.css'],
-  'demos/SpnV2Demo.tsx': ['../src/app/App.css'],
-  'demos/UiOptimizationPrototype.tsx': [
-    '../src/app/App.css',
-    '../src/app/feedback/FeedbackPage',
-    '../src/app/home/HomePage',
-    '../src/app/i18n',
-    '../src/app/shell/Shell',
-  ],
-  'demos/aes192OverlayPrototypeData.test.ts': ['../src/app/i18n'],
-  'demos/aes192OverlayPrototypeData.ts': [
-    '../src/ui/learning',
-    '../src/visualizers/BlockCipher',
-    '../src/visualizers/KeyExpansion',
-  ],
-  'demos/diagnosticLanguageSwitching.test.tsx': ['../src/app/i18n'],
-  'demos/i18n.test.tsx': ['../src/app/i18n'],
   'demos/main.tsx': ['../src/app/i18n'],
-  'demos/prototypeI18n.test.tsx': ['../src/app/i18n'],
   'e2e/aes-learning-fixture.tsx': ['../src/ui/learning'],
   'e2e/overlay.spec.ts': ['../src/lesson_runtime/fixture/aes192-first-round'],
   'e2e/spn-cipher.spec.ts': ['../src/lesson_runtime/fixture/aes192-first-round'],

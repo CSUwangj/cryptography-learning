@@ -3,23 +3,14 @@
 Approved design reference for #116, confirmed by the maintainer on 2026-10-25
 after the Home theme correction. Variant D combines A's body and C's navbar,
 with visible Learning, Practice and Feedback labels and an unchanged Home
-layout. The code remains a throwaway prototype; production integration and
-acceptance checks are still outstanding. The approved requirements and
-implementation boundary are recorded in GitHub issue #116.
+layout. GitHub issue #116 records the approved requirements and implementation boundary.
 
-## Run the confirmation preview
+The prototype retired in [#163](https://github.com/CSUWangj/cryptography-learning/issues/163).
+This record describes the historical preview. See the [demo instructions](../README.md#npm-run-demos)
+for the current Learning catalog. The [previous revision](https://github.com/CSUWangj/cryptography-learning/blob/90f3c4d7d3713a1d1b194512ce8769a3b746f73d/frontend/demos/UI_OPTIMIZATION_PROTOTYPE.md)
+preserves the old preview setup.
 
-On this machine, from `frontend`:
-
-```sh
-fish -lc 'nvm use; and npm run prototype:ui-optimization'
-```
-
-- AES-256: <http://127.0.0.1:4182/learning/aes-256-preview?prototype=ui-optimization&variant=D&lang=en-US>
-- Practice: <http://127.0.0.1:4182/practice/classical/affine?prototype=ui-optimization&variant=D&lang=en-US>
-- Home layout reference: <http://127.0.0.1:4182/?prototype=ui-optimization&variant=D&lang=en-US>
-
-**D is the default and the approved implementation reference.** It keeps A's
+**D was the default and approved implementation reference.** It keeps A's
 centered 1000px card, 24px/28px interior spacing and page breadcrumb, and uses
 C's contextual navbar. Learning, Practice and Feedback retain visible text,
 including on phones. Only home, theme and language use icons alone. The
@@ -35,8 +26,8 @@ provides the controlled theme; scoped prototype CSS replaces fixed popup and
 navbar backgrounds with the Blueprint palette. Production callers keep their
 existing behavior. Other routes also retain their existing shell layout.
 
-A/B/C remain historical comparisons. Use the bottom A/B/C/D controls to compare
-layouts. The arrow buttons and background Left/Right keys also switch layouts.
+The bottom A/B/C/D controls, arrow buttons, and background Left/Right keys
+switched layouts in the preview.
 Keys inside the trace, inputs, menus and other
 interactive controls retain their normal behavior. Language, variant and preview
 parameters survive catalog navigation, reload and browser history. Old XOR preview

@@ -22,14 +22,17 @@ Builds the production bundle into the `dist` folder.
 
 ### `npm run demos`
 
-Starts the maintainer review demos at `/testspn` and `/testavalanche` from
-`demos/`. They are not part of the application served by `npm run dev`,
-`npm start`, or `npm run build`. Both accept editable 16-bit hexadecimal
-plaintext values and run on submit; the Avalanche demo keeps the round key fixed.
+Starts the separate demo server. Open the URL Vite prints to enter the Learning
+catalog. Use a catalog link or open a Lesson directly, for example
+`/learning/caesar-v2?lang=zh-CN`. The demo server accepts `en-US` and `zh-CN` in
+the `lang` parameter.
 
-The `/learning` demo catalog also includes the v2 Caesar reels Lesson. Open
-`/learning/caesar-v2?lang=en-US` or `/learning/caesar-v2?lang=zh-CN` on the demo
-server to edit its inputs and try the real Worker-backed key control.
+Teaching SPN v2 opens its trace immediately. In Sliding-window key schedule,
+edit the master key and choose Next to inspect the round-key windows. Both use
+the same Learning session and Worker as the other catalog Lessons.
+
+The production app served by `npm run dev`, `npm start`, or `npm run build` has
+its own Home and reads Learning content from its configured service.
 
 ### `npm run gen`
 

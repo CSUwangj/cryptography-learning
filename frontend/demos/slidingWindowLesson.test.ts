@@ -25,10 +25,13 @@ it.each([false, true])('executes all four original-key windows with exact compil
     }
     authored.graphs.schedule.nodes.reverse()
     for (const output of authored.graphs.schedule.outputs) output.node = names[output.node as keyof typeof names]
-    authored.steps[0].execute.bindings = { 'origin.value': { input: 'key' } }
+    authored.steps.find((step: { id: string }) => step.id === 'inspect').execute.bindings = { 'origin.value': { input: 'key' } }
   }
   const compiled = compileLesson({ ...slidingWindowDemoDocuments, lesson: stringify(authored) })
   if (!compiled.ok) throw new Error(JSON.stringify(compiled.diagnostics))
+  const [edit, inspect] = compiled.value.steps
+  expect(edit.inputs).toEqual([expect.objectContaining({ input: 'key', prompt: 'master-key' })])
+  expect(inspect.execute?.bindings).toEqual({ [`${names.key}.value`]: { input: 'key' } })
   const graph = compiled.value.graphs.schedule
   const result = executeWorkerRequest({ requestId: 'windows', kind: 'execute', payload: {
     graph: graph.graph, inputs: { [`${names.key}.value`]: compiled.value.inputs.key.default },

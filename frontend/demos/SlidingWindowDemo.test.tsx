@@ -19,7 +19,7 @@ const renderSchedule = (locale: string) => {
   if (result.kind !== 'snapshot') throw new Error(JSON.stringify(result))
   const user = userEvent.setup()
   const view = render(<I18nextProvider i18n={i18n.cloneInstance({ lng: locale })}><RenderHost
-    execution={result.snapshot} compiledGraph={compiled.value.graphs.schedule} presentation={compiled.value.steps[0].presentation}
+    execution={result.snapshot} compiledGraph={compiled.value.graphs.schedule} presentation={compiled.value.steps.find((step) => step.id === 'inspect')?.presentation}
     lessonTexts={compiled.value.locales[locale].texts} executionIdentity="standalone"
     dimensions={{ width: 390, height: 844 }} reducedMotion
   /></I18nextProvider>)

@@ -14,17 +14,6 @@ import local_check
 
 ROOT = Path(__file__).resolve().parents[1]
 
-# Maintainers add exact throwaway prototype paths here. Shared production and
-# broad demo directories must remain outside this registry.
-PROTOTYPE_ONLY_PATHS = frozenset({
-    "frontend/demos/UiOptimizationPrototype.tsx",
-    "frontend/demos/LearningShellPrototype.tsx",
-    "frontend/demos/Aes192OverlayPrototype.tsx",
-    "frontend/demos/aes192OverlayPrototypeData.ts",
-    "frontend/demos/uiOptimizationPrototypeFixture.ts",
-})
-
-
 def check(identifier, cwd, argv, reason):
     item = {"id": identifier, "cwd": cwd, "argv": argv, "reasons": [reason]}
     if identifier == "frontend_build":
@@ -57,13 +46,8 @@ def plan_paths(paths, repo=ROOT):
         raise ValueError("no changed paths; refusing an accidental empty check plan")
     repo = Path(repo).resolve()
     checks = {}
-    prototype_paths = set(paths) & PROTOTYPE_ONLY_PATHS
-    omissions = []
-    demo_browser_required = False
 
     def add(identifier, cwd, argv, reason):
-        nonlocal demo_browser_required
-        demo_browser_required |= identifier == "demo_browser"
         browser_check = identifier == "demo_browser" or identifier.startswith("browser_")
         if browser_check:
             signature = (cwd, tuple(argv), tuple(sorted(check(identifier, cwd, argv, reason).get("env", {}).items())))
@@ -125,7 +109,7 @@ def plan_paths(paths, repo=ROOT):
                 ], "first-round AES helper has real Worker browser consumers")
             add("frontend_typecheck", "frontend", ["npm", "run", "typecheck"], "TypeScript fixture helper changed")
             continue
-        if (path in {"frontend/demos/SpnV2Demo.tsx", "frontend/demos/teachingSpnV2Lesson.ts"}
+        if (path == "frontend/demos/teachingSpnV2Lesson.ts"
                 and (repo / "frontend/e2e/teaching-spn-v2-demo.spec.ts").is_file()):
             frontend([
                 "frontend/src/lesson_runtime/index.test.ts",
@@ -136,12 +120,33 @@ def plan_paths(paths, repo=ROOT):
             ], "Teaching SPN v2 demo has dedicated browser coverage")
             add("frontend_typecheck", "frontend", ["npm", "run", "typecheck"], "TypeScript demo changed")
             continue
+        if (path == "frontend/demos/slidingWindowLesson.ts"
+                and (repo / "frontend/e2e/sliding-window.spec.ts").is_file()):
+            frontend([
+                "frontend/demos/slidingWindowLesson.test.ts",
+                "frontend/demos/SlidingWindowDemo.test.tsx",
+            ], reason="sliding-window Lesson and schedule rendering changed")
+            add("browser_sliding-window", "frontend", [
+                "npx", "playwright", "test", "--project=chromium", "e2e/sliding-window.spec.ts",
+            ], "sliding-window Lesson has a catalog and editable input browser case")
+            add("frontend_typecheck", "frontend", ["npm", "run", "typecheck"], "TypeScript demo changed")
+            continue
+        if path in {"frontend/demos/main.tsx", "frontend/demos/LearningDemo.tsx"}:
+            frontend(["frontend/src/learning/LearningPage.i18n.test.tsx"], reason="demo entry and catalog use the shared Learning UI")
+            for spec in (
+                "caesar-demo", "teaching-spn-v2-demo", "sliding-window", "classical-v2",
+                "generic-comparison", "data-avalanche", "key-avalanche", "key-change-demo",
+            ):
+                if (repo / f"frontend/e2e/{spec}.spec.ts").is_file():
+                    add(f"browser_{spec}", "frontend", [
+                        "npx", "playwright", "test", "--project=chromium", f"e2e/{spec}.spec.ts",
+                    ], "Learning demo entry and catalog have real browser consumers")
         if (
             path.startswith("frontend/src/lesson_runtime/fixture/")
             or (path.startswith("frontend/demos/") and not path.endswith(".md"))
         ):
-            frontend(["frontend/src/lesson_runtime/index.test.ts", "frontend/src/visualizers/index.test.ts", "frontend/src/visualizers/migration.test.tsx", "frontend/demos/AesCipherDemo.test.tsx"], reason="runtime demo or fixture consumers changed")
-            if path.startswith("frontend/demos/") and path not in prototype_paths:
+            frontend(["frontend/src/lesson_runtime/index.test.ts", "frontend/src/visualizers/index.test.ts", "frontend/src/visualizers/migration.test.tsx"], reason="runtime demo or fixture consumers changed")
+            if path.startswith("frontend/demos/"):
                 add("demo_browser", "frontend", ["npx", "playwright", "test", "--project=chromium", "e2e/visualizers.spec.ts"], "runtime demos have Vite browser consumers")
                 if path.endswith((".ts", ".tsx")):
                     add("frontend_typecheck", "frontend", ["npm", "run", "typecheck"], "TypeScript demo changed")
@@ -198,8 +203,7 @@ def plan_paths(paths, repo=ROOT):
                 add("frontend_typecheck", "frontend", ["npm", "run", "typecheck"], "GraphQL client contract changed")
             elif path.startswith("frontend/src/"):
                 if (
-                    path not in prototype_paths
-                    and not path.endswith((".test.ts", ".test.tsx"))
+                    not path.endswith((".test.ts", ".test.tsx"))
                     and path.startswith(("frontend/src/visualizers/", "frontend/src/lesson_runtime/"))
                 ):
                     add("demo_browser", "frontend", ["npx", "playwright", "test", "--project=chromium", "e2e/visualizers.spec.ts"], "real lesson runtime or visualizer behavior changed")
@@ -325,12 +329,6 @@ def plan_paths(paths, repo=ROOT):
             "src/app/i18n/noEmbeddedUiResources.test.ts",
         ], "frontend changes must keep localized UI resources in JSON")
 
-    if prototype_paths and not demo_browser_required:
-        omissions.append({
-            "id": "demo_browser",
-            "status": "not-run",
-            "reason": "registered UI prototype does not change the real demo contract",
-        })
     for item in checks.values():
         item["heavyweight"] = local_check.is_heavy(item["argv"], repo / item["cwd"])
     early_checks = {
@@ -343,7 +341,7 @@ def plan_paths(paths, repo=ROOT):
         "kind": "checks" if checks else "docs-only",
         "paths": paths,
         "checks": sorted(checks.values(), key=lambda item: (early_checks.get(item["id"], len(early_checks)), item["id"])),
-        "omissions": omissions,
+        "omissions": [],
     }
     return plan
 

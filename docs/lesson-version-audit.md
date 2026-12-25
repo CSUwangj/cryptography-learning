@@ -74,7 +74,7 @@ V1 roots retain the notice. V2 roots have schema 2 and no notice.
 | [aesKeyExpansionLesson.ts](../frontend/demos/aesKeyExpansionLesson.ts), `aesKeyExpansionDemoDocuments` | Teaching key schedule | 1 |
 | [teachingSpnLesson.ts](../frontend/demos/teachingSpnLesson.ts), `teachingSpnDemoDocuments` | Teaching SPN | 1 |
 | [classicalCipherLessons.ts](../frontend/demos/classicalCipherLessons.ts), `substitutionCipherDemoDocuments`, `vigenereCipherDemoDocuments` | Substitution, Vigenere | 1 |
-| [uiOptimizationPrototypeFixture.ts](../frontend/demos/uiOptimizationPrototypeFixture.ts), `aes256PrototypeLesson` with `aes256PrototypeLocales` | AES-256 opening preview | 1 |
+| [uiOptimizationPrototypeFixture.ts](https://github.com/CSUWangj/cryptography-learning/blob/90f3c4d7d3713a1d1b194512ce8769a3b746f73d/frontend/demos/uiOptimizationPrototypeFixture.ts), `aes256PrototypeLesson` with `aes256PrototypeLocales` | AES-256 opening preview | 1 |
 | [slidingWindowLesson.ts](../frontend/demos/slidingWindowLesson.ts), `slidingWindowDemoDocuments` | Sliding window | 2 |
 | [teachingSpnV2Lesson.ts](../frontend/demos/teachingSpnV2Lesson.ts), `teachingSpnV2DemoDocuments` | Teaching SPN v2 | 2 |
 
@@ -94,7 +94,7 @@ content to repair.
 
 | Owning source | Roots and expected outcome |
 | --- | --- |
-| [AesCipherDemo.language.test.tsx](../frontend/demos/AesCipherDemo.language.test.tsx) | `aes-language-test`, v1, valid reduced session/renderer fixture |
+| [AesCipherDemo.language.test.tsx](https://github.com/CSUWangj/cryptography-learning/blob/90f3c4d7d3713a1d1b194512ce8769a3b746f73d/frontend/demos/AesCipherDemo.language.test.tsx) | `aes-language-test`, v1, valid reduced session/renderer fixture |
 | [learning.spec.ts](../frontend/e2e/learning.spec.ts) | `caesar`, v1, valid; imports the v1 XOR YAML root and derives accepted-error and bounded-input cases |
 | [visualizers.spec.ts](../frontend/e2e/visualizers.spec.ts) | `avalanche`, v1, valid; `executionLesson` retains v1 when replacing Steps; schedule-only variants retain their imported root's explicit version |
 | [v2-default-trace-browser.tsx](../frontend/e2e/v2-default-trace-browser.tsx) | `browser-v2-xor` and `browser-v2-table`, v2, valid browser probe documents |

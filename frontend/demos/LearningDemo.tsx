@@ -2,7 +2,7 @@ import React, { useState } from 'react'
 import { ApolloClient, ApolloLink, InMemoryCache } from '@apollo/client'
 import { ApolloProvider } from '@apollo/client/react'
 import { OverlaysProvider } from '@blueprintjs/core'
-import { BrowserRouter } from 'react-router-dom'
+import { BrowserRouter, Redirect, Route, Switch } from 'react-router-dom'
 import { of } from 'rxjs'
 import { parse, stringify } from 'yaml'
 import { Shell, i18n } from '../src/app'
@@ -14,6 +14,8 @@ import { keyAvalancheLesson } from './keyAvalancheLesson'
 import { aesKeyChangeLesson } from './keyChangeLesson'
 import { caesarV2Documents } from './caesarLesson'
 import { classicalV2Documents } from './classicalV2Lessons'
+import { slidingWindowDemoDocuments } from './slidingWindowLesson'
+import { teachingSpnV2DemoDocuments } from './teachingSpnV2Lesson'
 import aes128 from '../src/lesson_runtime/fixture/aes128-v2.yaml?raw'
 import aes128En from '../src/lesson_runtime/fixture/aes128-v2-locales/en-US.yaml?raw'
 import aes128Zh from '../src/lesson_runtime/fixture/aes128-v2-locales/zh-CN.yaml?raw'
@@ -61,6 +63,11 @@ const comparisonLessons: Readonly<Record<string, LessonDocuments>> = {
   'aes128-key-change-decrypt': aesKeyChangeLesson(lessons['aes128-v2-kat'], 128, 'decrypt'),
 }
 
+const teachingLessons: Readonly<Record<string, LessonDocuments>> = {
+  'teaching-spn-v2': teachingSpnV2DemoDocuments,
+  'sliding-window': slidingWindowDemoDocuments,
+}
+
 export const LearningDemo: React.FC = () => {
   const [client] = useState(() => new ApolloClient({
     cache: new InMemoryCache(),
@@ -79,9 +86,14 @@ export const LearningDemo: React.FC = () => {
         id: 'comparison',
         name: ['en-US', 'zh-CN'].map((lang) => ({ lang, text: i18n.getFixedT(lang, 'demos')('learning.categories.comparison') })),
         lessons: Object.entries(comparisonLessons).map(([id, documents]) => ({ id, title: parse(documents.locales[language]).title })),
+      }, {
+        id: 'teaching',
+        name: ['en-US', 'zh-CN'].map((lang) => ({ lang, text: i18n.getFixedT(lang, 'demos')('learning.categories.teaching') })),
+        lessons: Object.entries(teachingLessons).map(([id, documents]) => ({ id, title: parse(documents.locales[language]).title })),
       }] } } })
       if (operation.operationName === 'LessonDocuments') {
-        const documents = comparisonLessons[operation.variables.lessonId] ?? classicalLessons[operation.variables.lessonId] ?? lessons[operation.variables.lessonId]
+        const { lessonId } = operation.variables
+        const documents = teachingLessons[lessonId] ?? comparisonLessons[lessonId] ?? classicalLessons[lessonId] ?? lessons[lessonId]
         return of({ data: { lessonDocuments: documents ? { lesson: documents.lesson, locale: documents.locales[language] } : null } })
       }
       if (operation.operationName === 'Practices') return of({ data: { practice: { labCategories: [] } } })
@@ -89,6 +101,11 @@ export const LearningDemo: React.FC = () => {
     }),
   }))
   return <BrowserRouter><OverlaysProvider><ApolloProvider client={client}>
-    <div className="app" style={{ height: '100%' }}><Shell><LearningPage /></Shell></div>
+    <div className="app" style={{ height: '100%' }}><Shell>
+      <Switch>
+        <Route path="/learning" component={LearningPage} />
+        <Redirect to="/learning" />
+      </Switch>
+    </Shell></div>
   </ApolloProvider></OverlaysProvider></BrowserRouter>
 }

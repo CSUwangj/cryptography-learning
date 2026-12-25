@@ -2,11 +2,10 @@
 
 ## Fixture setup
 
-Generated synthetic opaque documents from the existing AES and comparison demo builders:
-
-```sh
-fish -lc 'cd frontend; nvm use; env SERVED_LESSONS_ROOT=../baseline/content/lessons node scripts/export_served_lessons.mjs'
-```
+This record describes the original issue 89 verification. The
+[historical exporter](https://github.com/CSUWangj/cryptography-learning/blob/90f3c4d7d3713a1d1b194512ce8769a3b746f73d/frontend/scripts/export_served_lessons.mjs)
+generated synthetic documents from the AES and comparison demos. Issue #163
+retired the exporter.
 
 The mounted directory was `baseline/content`, read-only at `/content`. The local
 Compose project was `cryptography-learning-acceptance`, with `WEB_HTTP_PORT=18000`.
