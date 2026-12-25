@@ -9,15 +9,15 @@ Coordinate one authorized ticket. Read repository and applicable subtree
 `AGENTS.md`, [review-handoff.md](../../../docs/agents/review-handoff.md), and
 the approved issue/decisions using [issue-tracker.md](../../../docs/agents/issue-tracker.md).
 
-Read and follow the [shared ticket loop](../../../docs/agents/ticket-loop.md)
-with these Web rules.
+Follow the [shared ticket loop](../../../docs/agents/ticket-loop.md) with the
+Web rules below. In omp, start from this checkout and resolve the
+[private role routes](../../../docs/agents/ticket-loop.md#select-models-before-delegation)
+before dispatch. On resume, recover the external checkpoint first.
 
 - Use the repository [Caveman skill](../caveman/SKILL.md).
 - Workflow policy changes take the behavior-changing path. Use TDD for executable
   behavior changes and non-trivial logic.
-- Before dispatch, record the role’s result path in the external checkpoint
-  and pass both paths to the role. Read the named report on completion.
-  Follow the handoff guide for [checkpoint recovery](../../../docs/agents/review-handoff.md#transfer-the-work)
+- Follow the handoff guide for [checkpoint recovery](../../../docs/agents/review-handoff.md#transfer-the-work)
   and give progress updates at least every 60 seconds during ongoing work.
 - Prepare restrictions using the [specification template](../../../docs/agents/spec-template.md#restrictions-that-are-easy-to-misread).
   For teaching interactions and result, provenance or editing bindings, apply

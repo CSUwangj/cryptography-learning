@@ -26,8 +26,10 @@ do not silently substitute another version or install new tooling.
 | Pre-review and formal review | `code-review`, with independent Standards and Spec contexts |
 | All roles | Caveman specified by the ticket repository at **lite**; plugin `ponytail:ponytail` at **full** |
 
-Use the discovered plugin source for Ponytail, not the separate unnamespaced
-copy. Record the resolved source rather than hard-coding a machine's cache path.
+Use the installed Ponytail plugin, not a different same-name skill. In omp,
+resolve `skill://ponytail` to its source or read the maintainer-selected plugin
+file directly. Record the actual path privately. Read manual skills such as
+`implement` from their installed files if omitted from model discovery.
 These are the maintainer-approved overrides within this loop:
 
 - `implement` is the implementation-stage reference, including when its host
@@ -57,59 +59,53 @@ data and executable examples that change behavior take the behavior-changing pat
 
 ## Select models before delegation
 
-Resolve these two maintainer-selected configurations before launching roles. Reuse
-the approved mapping below or explicit ticket selections; ask only for missing
-choices or changes. Read-only preparation may continue while waiting;
-implementation may not.
+Start a fresh execution session in the ticket checkout. Design discussions,
+grilling and planning do not authorize implementation. Carry decisions forward
+through the approved issue and decision records, not conversation history.
+Use one ticket per execution session.
 
-Provider choices are private execution configuration. Reuse explicit maintainer
-selections from the current session or a private handoff outside the checkout;
-ask if missing. Host configuration alone does not authorize a provider. Record
-the resolved configurations below only in private execution notes; redact provider
-details from repository files and published issue/PR records, including excerpts.
+Use the maintainer's private routing approval for this checkout and the active
+session preset, or explicit per-run selections. Installed models and project
+settings alone are not approval. Keep provider names, endpoints, selectors and
+runtime identities in private notes outside the checkout, never in repository
+files, published issues or PRs. Never copy credentials into notes or prompts.
 
-```text
-Implementation: provider=...; model=...; runner/platform=...; effort=...
-Formal review: provider=...; model=...; runner/platform=...; effort=...
-```
+In omp, `daily` is the routine route. Use `engineering` for difficult implementation
+or cross-module invariants. `design` is for decisions; for an approved high-risk
+ticket start a separate `design` session with the `implementation_hard` main
+model. Size alone does not change the route. Use this dispatch table:
 
-Both configurations default to `gpt-6.2-sol`.
-
-| Configuration | Effort | Execution route |
+| Stage | Agent | Model role |
 | --- | --- | --- |
-| Implementation | high | Local Codex CLI for implementation and pre-review |
-| Formal review | max | Host subagents with explicit selectors and the privately selected provider |
+| Coordinator | Maintainer's current main session | `default` or approved main override |
+| Acceptance map and plan | Coordinator if already on the plan route, otherwise `ticket-planner` | `plan` |
+| Requirements review | `requirements-reviewer` | `requirements` |
+| Implementation and ordinary repairs | `implementer` | `task` |
+| Assigned checks and packet capture | `ticket-checker` | `smol` |
+| Pre-review Standards and Spec | Two separate `pre-reviewer` instances | `pre_review` |
+| Formal Standards and Spec | Two new `formal-reviewer` instances | `slow` |
+| Dispute or recurring failure | Fresh `escalation-diagnostician` | `escalation` |
+| Repair takeover | New `implementer` | `implementation_hard` |
+| Unresolved technical diagnosis | Fresh `escalation-diagnostician` | `expert` |
 
-The coordinator uses Implementation's provider/model/effort in the actual
-maintainer-started main session; record that session's runner separately. A
-different main-session selection needs an explicit maintainer override or a
-handoff to the selected session. This skill cannot switch its own runtime model;
-do not create a review-model supervisor that polls a delegated coordinator.
+Before implementation, check that the named agents are available, including both
+review stages when required. Resolve their roles from the approved preset over
+user settings. Compare with the active session's `cfg://modelRoles`, the actual
+main session and any explicit override. A resumed session may retain its old
+model and effort. Record stage, agent, role, preset, runner, exact selector and
+effort separately from observed runtime identity. Mark unobservable facts unknown.
 
-Record reasoning effort when exposed, including an explicit choice of model
-default for a new selection. The role mapping is:
+Dispatch named workers directly from the coordinator via `task`. Pass the role's
+resolved `provider/model:effort` as the item's `model`, not an alias or prompt
+text. Pinning prevents an authorization failure from switching to the parent
+model. Do not add an intermediate supervisor or delegate from workers. Confirm
+the actual route from host metadata when exposed. A platform permission review
+is not a code review. If a selection is missing, a pin is rejected or the route
+differs, stop the affected work and request the missing choice or hand off.
+Never substitute another worker silently or approve your own work.
 
-- Coordination, implementation and both pre-review axes use **Implementation**
-  in separate contexts; pre-review and implementation never share a context.
-- Requirements review, both formal-review axes, escalation diagnosis and an authorized escalated
-  repair use **Formal review**.
-- The maintainer may separately override pre-review. This mapping is explicit
-  authorization, not implicit inheritance from host configuration.
-
-Pass the selected configuration to every dispatch, including axis agents.
-Writing a model name in a prompt does not select it. Record dispatch choices and
-runtime identity separately; if actual identity is unavailable, mark it unknown.
-The coordinator is the current session; a config file is not proof of its identity.
-The same model may serve different roles in independent contexts. Explicitly
-choosing the current session's model is valid; silently inheriting it is not.
-
-Check both implementation and formal-review route support before implementation;
-a selectable main-session model does not prove subagent availability or provider
-selection. Treat platform permission review as a separate host capability, not
-the formal code reviewer. If a route is unavailable, stop before that role and
-provide a concrete external handoff or ask for an available route.
-No gateway, silent substitute or self-review.
-Other model/route changes need a new selection; the escalation mapping above does not.
+On other hosts, use explicitly approved equivalent independent contexts and
+routes. Preserve the same stage boundaries, checks and evidence requirements.
 
 ## Coordinate with existing tools
 
@@ -118,8 +114,17 @@ work, use existing process waits in 30–60 second windows, bounded by the host'
 limits. Avoid repeated one-second polls and unchanged log reads. Keep full logs
 on disk; read new status or relevant excerpts for a failure, requested update or
 completed handoff. Preserve meaningful progress updates without replaying logs.
-Reuse the selected implementation/review contexts for ordinary repair and
-recheck rounds.
+Before each dispatch, record the stage, axis, owner, worker handle when known and
+unique external result path in the execution note. Pass the note and result paths,
+checkout, repository and subtree guidance, handoff guide and relevant skill paths
+explicitly. Children must read them; do not assume they inherit the main context.
+Read the named report on completion. Reuse a worker only for the same role and
+axis on ordinary repairs or rechecks.
+
+On resume or after compaction, reopen the exact external note, current packet
+(if any) and named reports. Reconcile the checkout, base, snapshot, active jobs,
+reported results, open decisions and repair counts before dispatch. Follow the
+local recovery guide. Missing evidence stays pending; do not restart live work.
 Use existing tools and `review_handoff.py`; do not add a general runner, scheduler
 or automatic retry/fallback layer. Provider disconnects and permission-service
 errors belong to the environment branch below, not the defect count.
@@ -147,9 +152,9 @@ timeout and exit evidence; any lifecycle repair still needs to be within scope.
    the conflicting or missing sources and ask for the smallest decision. Persist
    approved changes in the proper authority before dependent work; obtain tracker
    publication permission if absent. An execution note is not a second specification.
-5. For behavior-changing tickets, use the selected Formal review model to review
-   the approved ticket, acceptance criteria, repository contracts, non-goals and
-   execution note for conflicts, omissions and invented requirements. Record its
+5. For behavior-changing tickets, have the independent requirements reviewer
+   derive expectations from the approved issue, decisions, contracts and non-goals
+   before checking the note for conflicts, omissions and invented requirements. Record its
    verdict and open questions in the note before dispatching implementation.
    The reviewer identifies ambiguity; only the maintainer resolves product
    requirements. The reviewer does not add requirements or choose the
@@ -169,8 +174,10 @@ it honestly and target a missing behavior rather than fabricating a failure.
 Use existing test tools and agreed public interfaces, without speculative test
 architecture. Run documentation examples using the files actually shown.
 
-The coordinator using Implementation owns routine validation
-and evidence capture, running checks directly or assigning them to the implementer.
+The coordinator owns validation and evidence. Assign routine checks and packet
+capture to the checker. Keep checks with the coordinator or implementer when
+required by the local guide or available permissions. Record the owner and
+serialize packet writes; only the coordinator records formal reviews.
 This includes the ticket's focused/full tests, typecheck, install/build, guide
 examples and browser checks where applicable; these are not reserved for Formal review.
 Use the host's normal permission flow for blocked commands. Assignment cannot
@@ -254,8 +261,11 @@ IDs and preserves each axis; handle reports without making the maintainer relay 
   unsupported interpretations to the reviewer; record the assessment in the notes.
 - Send confirmed defects to the implementer for the smallest fix and regression
   evidence. New packets and affected checks precede re-review.
-- Resolve factual disagreement with code/evidence, not model votes or seniority.
-  Requirement ambiguity/conflict goes to the maintainer before dependent edits.
+- Keep an evidenced formal blocker open until resolved or withdrawn with evidence.
+  Send unresolved factual disputes to an independent diagnostician. Record the
+  evidence and return it to the assigned reviewer; neither a coordinator override
+  nor a model vote clears a dispute. Only the maintainer resolves ambiguous or
+  conflicting requirements before dependent edits.
 - Leave optional suggestions unimplemented without separate authorization.
   Review stops when confirmed blockers are resolved; no finding quota or claim
   of exhausting every possible defect.
@@ -284,12 +294,13 @@ current requirement sources:
   just to make reviewers agree.
 - **Unavailable evidence/environment:** report the limitation and use the normal
   permission flow. Do not reinterpret it as a product defect or successful check.
-- **Confirmed implementation failure:** use the selected Formal review model for
-  one focused diagnosis of the violated rule, connected affected paths and
-  source-backed allowed/rejected examples. Give that diagnosis to the original
-  implementer for repair and regression evidence. If needed, the selected review
-  model may take over repair in a new implementation context under the existing
-  escalation mapping; diagnosis does not expand requirements.
+- **Confirmed implementation failure:** dispatch one independent `escalation`
+  diagnosis of the violated rule, connected paths and source-backed examples.
+  Give it to the original implementer for repair and regression evidence, or
+  transfer exclusive edit ownership to a fresh `implementation_hard` worker.
+  If the technical cause remains unclear and the investigation budget permits,
+  use `expert` once for a focused second opinion, unless already on that route.
+  Diagnosis cannot expand scope, supply missing requirements or approve a fix.
 
 Record the diagnosis and any takeover. All fixes remain within approved scope.
 Once escalated repairs are verified, proceed to formal review without restarting
