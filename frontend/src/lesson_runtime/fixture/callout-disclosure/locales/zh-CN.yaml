@@ -1,0 +1,15 @@
+title: 提示框展开图标
+summary: 检查提示框展开图标和标题对齐。
+texts:
+  examples: |
+    {% callout title="已保存笔记" intent="primary" %}
+
+    确认已保存的笔记。
+
+    {% /callout %}
+
+    {% callout title="继续下一部分之前，请核对已保存的笔记是否包含相同的步骤和数值，并确认理解" intent="success" icon="book" %}
+
+    复习笔记后继续。
+
+    {% /callout %}

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { render } from '@testing-library/react'
+import { render, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { validateLessonMarkdown } from '../../lesson_runtime'
 import { Markdown } from './Markdown'
@@ -63,6 +63,54 @@ describe('Lab Markdown validation', () => {
     await keyboard.keyboard(' ')
     expect(button).toHaveAttribute('aria-expanded', 'false')
     expect(view.queryByText('Check the length.')).toBeNull()
+  })
+
+  it('uses a large decorative Blueprint chevron in the single callout title button', async () => {
+    const source = '{% callout title="Result saved" intent="success" %}\n\nYou can continue.\n\n{% /callout %}'
+    expect(validateLabMarkdown(source)).toEqual({ ok: true, diagnostics: [] })
+    const view = render(<Markdown source={source} />)
+    const button = view.getByRole('button', { name: 'Result saved', expanded: false })
+    expect(view.getAllByRole('button')).toEqual([button])
+    expect(view.queryByRole('img')).toBeNull()
+    const leading = view.container.querySelector('.bp6-callout > .bp6-icon')
+    if (leading === null) throw new Error('Callout leading icon is missing')
+    const leadingTick = leading.matches('[data-icon="tick"]') ? leading : leading.querySelector('[data-icon="tick"]')
+    expect(leadingTick).not.toBeNull()
+    expect(button.contains(leading)).toBe(false)
+
+    const chevron = () => {
+      const svg = button.querySelector(':scope > .bp6-icon svg')
+      if (svg === null) throw new Error('Callout disclosure icon is not rendered')
+      return svg
+    }
+    await waitFor(() => expect(chevron()).toHaveAttribute('data-icon', 'chevron-right'))
+    expect(chevron()).toHaveAttribute('width', '20')
+    expect(chevron()).toHaveAttribute('height', '20')
+    expect(chevron().parentElement).toHaveAttribute('aria-hidden', 'true')
+
+    const keyboard = userEvent.setup()
+    await keyboard.click(button)
+    expect(view.getByRole('button', { name: 'Result saved', expanded: true })).toBe(button)
+    expect(view.getByText('You can continue.')).toBeVisible()
+    await waitFor(() => expect(chevron()).toHaveAttribute('data-icon', 'chevron-down'))
+    expect(chevron()).toHaveAttribute('width', '20')
+    expect(view.queryByRole('img')).toBeNull()
+    await keyboard.click(button)
+    expect(view.queryByText('You can continue.')).toBeNull()
+    await waitFor(() => expect(chevron()).toHaveAttribute('data-icon', 'chevron-right'))
+
+    button.focus()
+    await keyboard.keyboard('{Enter}')
+    expect(button).toHaveAttribute('aria-expanded', 'true')
+    await waitFor(() => expect(chevron()).toHaveAttribute('data-icon', 'chevron-down'))
+    await keyboard.keyboard(' ')
+    expect(button).toHaveAttribute('aria-expanded', 'false')
+    await waitFor(() => expect(chevron()).toHaveAttribute('data-icon', 'chevron-right'))
+    const leadingIcon = view.container.querySelector('.bp6-callout > .bp6-icon')
+    if (leadingIcon === null) throw new Error('Callout leading icon is missing')
+    const leadingIconTick = leadingIcon.matches('[data-icon="tick"]') ? leadingIcon : leadingIcon.querySelector('[data-icon="tick"]')
+    expect(leadingIconTick).not.toBeNull()
+    expect(button.contains(leadingIcon)).toBe(false)
   })
 
   it('reports invalid TeX inside nested collapsed callouts at its document location', () => {

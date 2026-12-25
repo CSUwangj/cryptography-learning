@@ -1,0 +1,15 @@
+title: Callout disclosure
+summary: Check the callout disclosure indicator and title alignment.
+texts:
+  examples: |
+    {% callout title="Saved note" intent="primary" %}
+
+    Confirm the saved note.
+
+    {% /callout %}
+
+    {% callout title="Confirm that your saved notes include the same steps and values before moving on in this Lesson" intent="success" icon="book" %}
+
+    Continue after reviewing the notes.
+
+    {% /callout %}

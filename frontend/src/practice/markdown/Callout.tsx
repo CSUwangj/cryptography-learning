@@ -14,7 +14,7 @@ const Body = styled.div`
 `
 
 const Button = styled.button`
-  align-items: baseline;
+  align-items: flex-start;
   background: none;
   border: 0;
   color: inherit;
@@ -26,6 +26,21 @@ const Button = styled.button`
   padding: 0;
   text-align: start;
   width: 100%;
+`
+
+const Title = styled.span`
+  min-width: 0;
+`
+
+const DisclosureIcon = styled(Icon)`
+  &.bp6-icon {
+    display: grid;
+    flex: none;
+    height: 1lh;
+    line-height: inherit;
+    place-content: center;
+    width: 24px;
+  }
 `
 
 type CalloutProps = {
@@ -46,8 +61,8 @@ export const Callout: React.FC<PropsWithChildren<CalloutProps>> = ({ title, inte
     {iconName && <Icon icon={iconName} size={IconSize.LARGE} aria-hidden />}
     <H4>
       <Button type="button" aria-expanded={open} onClick={() => setOpen((wasOpen) => !wasOpen)}>
-        <span>{title}</span>
-        <Icon icon={open ? applicationIcons.control.expanded : applicationIcons.control.collapsed} aria-hidden />
+        <Title>{title}</Title>
+        <DisclosureIcon icon={open ? applicationIcons.control.expanded : applicationIcons.control.collapsed} size={IconSize.LARGE} aria-hidden />
       </Button>
     </H4>
     {open && <Body>{children}</Body>}

@@ -29,7 +29,7 @@ export const applicationIcons = {
     notRecorded: '—',
   },
   control: {
-    expanded: IconNames.CARET_DOWN,
-    collapsed: IconNames.CARET_RIGHT,
+    expanded: IconNames.CHEVRON_DOWN,
+    collapsed: IconNames.CHEVRON_RIGHT,
   },
 } as const

@@ -1,5 +1,6 @@
-import { expect, test } from '@playwright/test'
+import { expect, test, type Locator } from '@playwright/test'
 import { readFileSync } from 'node:fs'
+import { parse } from 'yaml'
 
 const lesson = readFileSync(new URL('../src/lesson_runtime/fixture/lesson.yaml', import.meta.url), 'utf8')
 const locales = {
@@ -48,6 +49,135 @@ texts: {plaintext: Plaintext, shift: Shift, policy: Policy}
 summary: 加密文本。
 texts: {plaintext: 明文, shift: 位移, policy: 策略}
 `,
+}
+
+type DisclosureDirection = 'right' | 'down'
+
+const measureCalloutDisclosure = async (button: Locator) => button.evaluate((element) => {
+  const title = element.querySelector(':scope > span:not(.bp6-icon)') as HTMLElement | null
+  const icon = element.querySelector(':scope > .bp6-icon') as HTMLElement | null
+  const svg = icon?.querySelector('svg') as SVGSVGElement | null
+  const path = svg?.querySelector('path') as SVGPathElement | null
+  const callout = element.closest('.bp6-callout') as HTMLElement | null
+  if (!title || !icon || !svg || !path || !callout) throw new Error('Callout disclosure structure unavailable')
+  const buttonRect = element.getBoundingClientRect()
+  const titleRect = title.getBoundingClientRect()
+  const iconRect = icon.getBoundingClientRect()
+  const svgRect = svg.getBoundingClientRect()
+  const calloutRect = callout.getBoundingClientRect()
+  const titleStyle = getComputedStyle(title)
+  const iconStyle = getComputedStyle(icon)
+  const lineHeight = parseFloat(titleStyle.lineHeight)
+  const range = document.createRange()
+  range.selectNodeContents(title)
+  const lineRects = Array.from(range.getClientRects())
+    .filter((rect) => rect.width > 0.5 && rect.height > 0.5)
+    .sort((first, second) => first.top - second.top)
+  const firstLine = lineRects[0]
+  const firstLineCenterY = firstLine ? (firstLine.top + firstLine.bottom) / 2 : titleRect.top + lineHeight / 2
+  const pathLength = path.getTotalLength()
+  const points = Array.from({ length: 96 }, (_, index) => path.getPointAtLength(pathLength * index / 95))
+  const xs = points.map((point) => point.x)
+  const ys = points.map((point) => point.y)
+  const minX = Math.min(...xs)
+  const maxX = Math.max(...xs)
+  const minY = Math.min(...ys)
+  const maxY = Math.max(...ys)
+  const xRange = maxX - minX
+  const yRange = maxY - minY
+  const midX = (minX + maxX) / 2
+  const midY = (minY + maxY) / 2
+  const meanAbs = (values: number[]) => values.reduce((sum, value) => sum + Math.abs(value), 0) / Math.max(1, values.length)
+  let direction: DisclosureDirection | 'other' = 'other'
+  if (yRange > xRange) {
+    const nearMaxX = points.filter((point) => point.x >= maxX - xRange * 0.05).map((point) => point.y - midY)
+    const nearMinX = points.filter((point) => point.x <= minX + xRange * 0.05).map((point) => point.y - midY)
+    if (meanAbs(nearMaxX) < meanAbs(nearMinX)) direction = 'right'
+  } else if (xRange > yRange) {
+    const nearMaxY = points.filter((point) => point.y >= maxY - yRange * 0.05).map((point) => point.x - midX)
+    const nearMinY = points.filter((point) => point.y <= minY + yRange * 0.05).map((point) => point.x - midX)
+    if (meanAbs(nearMaxY) < meanAbs(nearMinY)) direction = 'down'
+  }
+  const borderWidths = [iconStyle.borderTopWidth, iconStyle.borderRightWidth, iconStyle.borderBottomWidth, iconStyle.borderLeftWidth]
+    .map((width) => parseFloat(width))
+  const framed = borderWidths.some((width) => width > 0)
+    || iconStyle.boxShadow !== 'none'
+    || iconStyle.backgroundImage !== 'none'
+    || !['rgba(0, 0, 0, 0)', 'transparent'].includes(iconStyle.backgroundColor)
+  let clipped = false
+  for (let ancestor = svg.parentElement; ancestor && ancestor !== callout; ancestor = ancestor.parentElement) {
+    const style = getComputedStyle(ancestor)
+    if (style.overflowX === 'visible' && style.overflowY === 'visible') continue
+    const rect = ancestor.getBoundingClientRect()
+    if (svgRect.left < rect.left - 0.5 || svgRect.right > rect.right + 0.5 ||
+        svgRect.top < rect.top - 0.5 || svgRect.bottom > rect.bottom + 0.5) clipped = true
+  }
+  return {
+    lineCount: new Set(lineRects.map((rect) => Math.round(rect.top))).size,
+    lineHeight,
+    titleHeight: titleRect.height,
+    firstLineCenterY,
+    titleBlockCenterY: (titleRect.top + titleRect.bottom) / 2,
+    chevronCenterY: (svgRect.top + svgRect.bottom) / 2,
+    iconCenterY: (iconRect.top + iconRect.bottom) / 2,
+    chevronWidth: svgRect.width,
+    chevronHeight: svgRect.height,
+    iconLeft: svgRect.left,
+    iconRight: svgRect.right,
+    titleRight: titleRect.right,
+    buttonLeft: buttonRect.left,
+    buttonRight: buttonRect.right,
+    direction,
+    titleColor: titleStyle.color,
+    buttonColor: getComputedStyle(element).color,
+    glyphColor: getComputedStyle(path).fill,
+    framed,
+    clipped,
+    withinCallout: svgRect.left >= calloutRect.left && svgRect.right <= calloutRect.right &&
+      svgRect.top >= calloutRect.top && svgRect.bottom <= calloutRect.bottom,
+  }
+})
+
+const expectCalloutDisclosure = async (
+  button: Locator,
+  { direction, wrapped }: { direction: DisclosureDirection, wrapped: boolean },
+) => {
+  await expect(button.locator('svg[data-icon]')).toHaveAttribute(
+    'data-icon',
+    direction === 'right' ? 'chevron-right' : 'chevron-down',
+  )
+  const disclosure = await measureCalloutDisclosure(button)
+  expect(disclosure.direction).toBe(direction)
+  expect(disclosure.chevronWidth).toBeCloseTo(20, 0)
+  expect(disclosure.chevronHeight).toBeCloseTo(20, 0)
+  expect(disclosure.framed).toBe(false)
+  expect(disclosure.clipped).toBe(false)
+  expect(disclosure.withinCallout).toBe(true)
+  expect(disclosure.glyphColor).toBe(disclosure.titleColor)
+  expect(disclosure.buttonColor).toBe(disclosure.titleColor)
+  expect(Math.abs(disclosure.chevronCenterY - disclosure.firstLineCenterY)).toBeLessThanOrEqual(1.5)
+  expect(Math.abs(disclosure.iconCenterY - disclosure.firstLineCenterY)).toBeLessThanOrEqual(1.5)
+  expect(disclosure.iconLeft).toBeGreaterThanOrEqual(disclosure.titleRight - 0.5)
+  expect(disclosure.iconLeft).toBeGreaterThanOrEqual(disclosure.buttonLeft - 0.5)
+  expect(disclosure.iconRight).toBeLessThanOrEqual(disclosure.buttonRight + 0.5)
+  if (wrapped) {
+    expect(disclosure.lineCount).toBeGreaterThan(1)
+    expect(disclosure.titleHeight).toBeGreaterThan(disclosure.lineHeight * 1.5)
+    expect(disclosure.chevronCenterY).toBeLessThan(disclosure.titleBlockCenterY - 3)
+  } else {
+    expect(disclosure.lineCount).toBe(1)
+    expect(Math.abs(disclosure.chevronCenterY - disclosure.titleBlockCenterY)).toBeLessThanOrEqual(1.5)
+  }
+}
+
+const expectLeadingCalloutIcon = async (callout: Locator, iconName: string) => {
+  await expect(callout.locator(`[data-icon="${iconName}"]`).first()).toBeVisible()
+  expect(await callout.evaluate((element, name) => {
+    const first = element.firstElementChild
+    if (!(first instanceof HTMLElement) || !first.classList.contains('bp6-icon')) return false
+    if (first.getAttribute('aria-hidden') !== 'true' || first.closest('button') !== null) return false
+    return first.matches(`[data-icon="${name}"]`) || first.querySelector(`[data-icon="${name}"]`) !== null
+  }, iconName)).toBe(true)
 }
 
 test.describe('Learning Lesson (#30)', () => {
@@ -328,6 +458,75 @@ test.describe('Learning Lesson (#30)', () => {
     expect(requests).toContain('en-US')
     expect(requests).toContain('zh-CN')
   })
+
+  for (const theme of ['light', 'dark']) {
+    test(`renders shared callout disclosure in Lesson prose in ${theme} theme`, async ({ page }) => {
+      test.skip(!!process.env.PLAYWRIGHT_BASE_URL, 'uses the synthetic callout fixture')
+      const fixture = (file: string) =>
+        readFileSync(new URL(`../src/lesson_runtime/fixture/callout-disclosure/${file}`, import.meta.url), 'utf8')
+      await page.route('**/query', (route) => {
+        const { operationName, variables } = route.request().postDataJSON()
+        if (operationName === 'LessonDocuments') {
+          const language = variables.language === 'zh-CN' ? 'zh-CN' : 'en-US'
+          return route.fulfill({ json: { data: { lessonDocuments: {
+            lesson: fixture('lesson.yaml'), locale: fixture(`locales/${language}.yaml`),
+          } } } })
+        }
+        return route.fulfill({ json: { data: { learning: { lessonCategories: [] } } } })
+      })
+      await page.addInitScript((value) => localStorage.setItem('cryptography-learning-theme', value), theme)
+      await page.setViewportSize({ width: 390, height: 844 })
+
+      for (const locale of ['en-US', 'zh-CN'] as const) {
+        const source = fixture(`locales/${locale}.yaml`)
+        const lessonTitle = parse(source).title
+        const titles = [...source.matchAll(/\{%\s*callout\s+title="([^"]+)"/g)].map((match) => match[1])
+        expect(titles).toHaveLength(2)
+        await page.goto(`/learning/callout-disclosure?lng=${locale}`)
+        await expect(page.locator('body')).toHaveClass(theme === 'dark' ? /bp6-dark/ : /^(?!.*bp6-dark)/)
+        await expect(page.getByRole('heading', { name: lessonTitle })).toBeVisible()
+        const prose = page.locator('[data-markdown-root]')
+        await expect(prose.getByRole('button')).toHaveCount(2)
+        expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
+
+        for (const scenario of [
+          { title: titles[0], leadingIcon: 'info-sign', wrapped: false },
+          { title: titles[1], leadingIcon: 'book', wrapped: true },
+        ]) {
+          const button = prose.getByRole('button', { name: scenario.title, exact: true })
+          const callout = button.locator('xpath=ancestor::*[contains(@class, "bp6-callout")][1]')
+          await expect(callout.getByRole('button')).toHaveCount(1)
+          await expect(button).toHaveAccessibleName(scenario.title)
+          await expect(button.locator(`[data-icon="${scenario.leadingIcon}"]`)).toHaveCount(0)
+          await expect(button).toHaveAttribute('aria-expanded', 'false')
+          await expect(callout.locator('p')).toHaveCount(0)
+          await expectLeadingCalloutIcon(callout, scenario.leadingIcon)
+          await expectCalloutDisclosure(button, { direction: 'right', wrapped: scenario.wrapped })
+
+          await button.click()
+          await expect(button).toHaveAttribute('aria-expanded', 'true')
+          await expect(button).toHaveAccessibleName(scenario.title)
+          await expect(callout.locator('p')).toHaveCount(1)
+          await expect(callout.locator('p')).toBeVisible()
+          await expectCalloutDisclosure(button, { direction: 'down', wrapped: scenario.wrapped })
+          await button.click()
+          await expect(button).toHaveAttribute('aria-expanded', 'false')
+          await expect(callout.locator('p')).toHaveCount(0)
+          await expectCalloutDisclosure(button, { direction: 'right', wrapped: scenario.wrapped })
+
+          await button.focus()
+          await page.keyboard.press('Enter')
+          await expect(button).toHaveAttribute('aria-expanded', 'true')
+          await expect(callout.locator('p')).toHaveCount(1)
+          await expectCalloutDisclosure(button, { direction: 'down', wrapped: scenario.wrapped })
+          await page.keyboard.press('Space')
+          await expect(button).toHaveAttribute('aria-expanded', 'false')
+          await expect(callout.locator('p')).toHaveCount(0)
+          await expectCalloutDisclosure(button, { direction: 'right', wrapped: scenario.wrapped })
+        }
+      }
+    })
+  }
 
   test('shows the existing Learning document error for an invalid profile reference', async ({ page }) => {
     test.skip(!!process.env.PLAYWRIGHT_BASE_URL, 'uses the synthetic invalid Lesson')
