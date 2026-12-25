@@ -278,10 +278,10 @@ import { substitute } from './spn/substitute'
 import { permute } from './spn/permute'
 import { output } from './core/output'
 import { caesar } from './classical/caesar'
-import { substitution } from './classical/substitution'
-import { vigenere } from './classical/vigenere'
-import { affine } from './classical/affine'
-import { transposition } from './classical/transposition'
+import { substitution, substitutionKeyPositions } from './classical/substitution'
+import { vigenere, vigenereKeyPositions } from './classical/vigenere'
+import { affine, affineMultiplier } from './classical/affine'
+import { transposition, validateTranspositionRows } from './classical/transposition'
 import { aesKeyWord } from './aes/aesKeyWord'
 import { aesRotWord } from './aes/aesRotWord'
 import { aesSubWord } from './aes/aesSubWord'
@@ -299,7 +299,7 @@ import { invalidLineage } from './test/invalidLineage'
 import type { EmptyParameters } from './core/xor'
 import { diagnostic, isBitsValue, isCryptoValue, isPortType, typeMatches, typeText, validSizedValue, cloneValue, actualType } from './operation_support'
 import { bytesForBits, bitAt, setBit } from './operation_support'
-import { CipherDiagnostic } from './operation_support'
+import { CipherDiagnostic, unmappedSymbol, validKey } from './operation_support'
 
 type OperationParameters = {
   'core.source@1': SourceParameters
@@ -642,6 +642,56 @@ const operations = new Map<string, RegisteredOperation>(([
   const registered = registerOperation(operation)
   return [registered.manifest.identity, registered] as const
 }))
+
+/** Validates available classical operands, including before a preceding Step supplies text. */
+export const validateClassicalOperands = (
+  graph: AuthoredGraph,
+  node: AuthoredNode,
+  sources: Readonly<Partial<Record<string, CryptoValue>>>,
+): Diagnostic | undefined => {
+  const inputs = Object.fromEntries(Object.entries(node.inputs ?? {}).map(([name, ref]) => [name, sources[`${ref.node}.${ref.port}`]]))
+  let port = 'text'
+  try {
+    if (node.operation === 'classical.transposition@1') {
+      port = 'rows'
+      if (inputs.rows) validateTranspositionRows((inputs.rows as IntegerValue).value)
+      return undefined
+    }
+    const text = inputs.text as AlphabetTextValue | undefined
+    const type = text?.type ?? graph.nodes.find(({ id }) => id === node.inputs?.text?.node)?.parameters?.type
+    const mappingId = isPortType(type) && type.family === 'alphabet-text' ? type.mapping : undefined
+    const mapping = graph.alphabetMappings?.find(({ id }) => id === mappingId)
+    if (mappingId !== undefined && !mapping) {
+      throw new CipherDiagnostic('cipher.invalid-mapping', 'Cipher text references an unknown alphabet mapping.', { mapping: mappingId })
+    }
+    if (node.operation === 'classical.caesar@1') {
+      port = 'shift'
+      if (inputs.shift) validKey(inputs.shift as IntegerValue)
+    } else if (node.operation === 'classical.affine@1') {
+      port = 'b'
+      if (inputs.b) validKey(inputs.b as IntegerValue)
+      port = 'a'
+      if (inputs.a) {
+        const a = inputs.a as IntegerValue
+        validKey(a)
+        if (mapping) affineMultiplier(a.value, mapping.symbols.length)
+      }
+    } else if (mapping && inputs.key) {
+      port = 'key'
+      if (node.operation === 'classical.vigenere@1') vigenereKeyPositions(inputs.key as AlphabetTextValue, mapping)
+      if (node.operation === 'classical.substitution@1') substitutionKeyPositions(inputs.key as AlphabetTextValue, mapping)
+    }
+    port = 'text'
+    if (mapping && text && (inputs.policy as AlphabetPolicyValue | undefined)?.value === 'strict') {
+      const symbols = new Set(mapping.symbols)
+      const index = text.symbols.findIndex((symbol) => !symbols.has(symbol))
+      if (index !== -1) throw unmappedSymbol(text.symbols[index], index)
+    }
+  } catch (error) {
+    if (!(error instanceof CipherDiagnostic)) throw error
+    return diagnostic(error.code, error.message, port, node, error.details)
+  }
+}
 
 export const operationManifests: readonly OperationManifest[] = [...operations.values()]
   .filter((operation) => !operation.manifest.identity.startsWith('test.'))

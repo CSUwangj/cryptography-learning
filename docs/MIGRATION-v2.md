@@ -1,10 +1,12 @@
 # Lesson schema v2 migration guide
 
-This guide covers the implemented public v1.3 path: typed primitive composition,
-generic comparison, controlled data/key avalanche, classical teaching, standalone
-schedules and binding-derived overlays. It retains the `docs/MIGRATION-v2.md` URL introduced by
-[#96](https://github.com/CSUWangj/cryptography-learning/issues/96), which v1
-compilation notices reference. [ADR 0008](adr/0008-generic-rendering-by-structural-family.md)
+This guide covers typed primitive composition, generic comparison, controlled
+data/key avalanche, classical teaching, standalone schedules and binding-derived
+overlays. The classical examples include the same-Step editors added in
+[#148](https://github.com/CSUWangj/cryptography-learning/issues/148).
+
+V1 compilation notices use this guide's URL, introduced in
+[#96](https://github.com/CSUWangj/cryptography-learning/issues/96). [ADR 0008](adr/0008-generic-rendering-by-structural-family.md)
 records the architecture; the [v1.3 delivery map](v1.3-delivery-evidence.md) links
 requirements to integration evidence and its limits. The [v1.2 map](v1.2-delivery-evidence.md)
 retains its original snapshot and verification limits.
@@ -88,7 +90,8 @@ geometry or deployment content.
 
 The ordinary [migrationExample.test.ts](../frontend/src/lesson_runtime/migrationExample.test.ts)
 reads these real roots and the projected example below. It checks both versions,
-the v1 notice, literal outputs, v2 trace/labels and the five-bit cross-Step value.
+the v1 notice, literal outputs, v2 trace and labels, and the five-bit cross-Step
+value. It also validates the documented Caesar editor Step against its demo.
 Its TypeScript source is covered by normal frontend typecheck. Run from the
 repository root:
 
@@ -234,7 +237,7 @@ Legacy `block-cipher`, `key-expansion` presentations and `teaching-spn@1` are v1
 declarations, not v2 aliases. Standalone schedule comparison reuses the existing
 structural renderer and comparison contract; no new descriptor is required.
 
-## Public v1.3 authoring examples
+## Public v2 authoring examples
 
 The existing [Learning demo catalog](../frontend/demos/LearningDemo.tsx) supplies
 public synthetic documents to the real Learning page, session, Worker and
@@ -258,25 +261,11 @@ the complete YAML roots above are. No private content service is required.
 | [Standalone original-key schedule](../frontend/demos/keyAvalancheLesson.ts) | `/learning/key-avalanche`. Choose a key bit, then Next. | The catalog deliberately retains the first real AES-128 generation. Original keys differ at bit 0 by default; `round-key-1.value` has ratio 0.03125. No cipher is required. The constructor also accepts complete AES-128/192/256 roots. |
 | [Key-change encryption](../frontend/demos/keyChangeLesson.ts) | `/learning/aes128-key-change-encrypt`. Next compares schedules; the next Next compares ciphers. Choose Show key schedule in the toolbar or on a bound row. | The complete overlay has 11 round keys. Both plaintexts remain `0x00112233445566778899aabbccddeeff`; final results are `0x69c4e0d86a7b0430d8cdb78070b4c55a` and `0xae175e68d1e005092e0bf7a4d354c485`. |
 | [Key-change decryption](../frontend/demos/keyChangeLesson.ts) | `/learning/aes128-key-change-decrypt`. Use the same controls. | Both ciphertexts remain `0x69c4e0d86a7b0430d8cdb78070b4c55a`; final results are `0x00112233445566778899aabbccddeeff` and `0x60b007735cc26f1cb38807c28ff08acd`. Overlay keys run from rk10 to rk0, preserving generation identities. |
-| [Caesar](../frontend/demos/caesarLesson.ts) | `/learning/caesar-v2`. Next executes the default signed shift +1. Focus the right-hand control and press ArrowDown to commit 0. Dragging previews; release commits and executes. | Default `αβδ ?` becomes `βγ😀 ?`; shift 0 restores `αβδ ?`. Preview does not publish intermediate execution results. |
-| [Vigenere](../frontend/demos/classicalV2Lessons.ts), `classicalV2Documents('vigenere')` | `/learning/vigenere-v2`. Enter `α?β`, keep key `βγ`, then Next. A further Next decrypts. | `β?δ`, then `α?β`. The preserved `?` consumes no key character. Labels follow the actual cyclic key; there is no reel or global shift. |
-| [Affine](../frontend/demos/classicalV2Lessons.ts), `classicalV2Documents('affine')` | `/learning/affine-v2`. Enter `α?β`, keep `a = 2`, `b = -1`, then Next. | `😀?β`, with one formula `y = (a × x + b) mod 5`. This operation retains its transform interface and has no direction input or authored decrypt Step. |
-| [Substitution](../frontend/demos/classicalV2Lessons.ts), `classicalV2Documents('substitution')` | `/learning/substitution-v2`. Enter `α?β`, keep the default permutation key, then Next. A further Next decrypts. | `😀?γ`, then `α?β`, with direct symbol mappings and no shift control. |
-| [Columnar transposition](../frontend/demos/classicalV2Lessons.ts), `classicalV2Documents('transposition')` | `/learning/transposition-v2`. Enter `ABCDE`, keep rows 3, then Next. A further Next decrypts. | `ADBEC`, then `ABCDE`. The existing grid retains the incomplete empty cell. |
-
-These Steps describe the examples, not a required Lesson sequence. A Lesson may
-omit comparison or use fixed valid avalanche inputs without an editable Step.
-Caesar uses a signed shift for either direction; Vigenere, substitution and
-transposition retain their existing encrypt/decrypt direction inputs. Alphabet
-operations retain custom mappings and Preserve/Strict diagnostics. Supply the
-existing typed source bindings, not an invented direction field for affine.
-
-For classical views, bind `ciphertext` to the output that the view describes and
-`trace` to its execution. V2 metadata follows that output's producing Step and
-retained operands, including output aliases and earlier-Step bindings. An
-earlier-bound Caesar result stays read-only; only the current producing Step
-offers a control that commits through the existing session. Fixed keys and
-prior-Step keys remain valid.
+| [Caesar](../frontend/demos/classicalV2Lessons.ts), `classicalV2Documents('caesar', true)` | `/learning/caesar-v2`. Focus the right-hand control and press ArrowDown to commit 0. You can also enter a signed shift beside the result. | Default `αβδ ?` becomes `βγ😀 ?`. Shift 0 restores `αβδ ?`. Dragging previews the reels and release commits the shift. |
+| [Vigenere](../frontend/demos/classicalV2Lessons.ts), `classicalV2Documents('vigenere', true)` | `/learning/vigenere-v2`. Enter `α?β` with key `βγ`. To reverse the result, enter `β?δ` and choose Decrypt. | `β?δ`, then `α?β`. The preserved `?` consumes no key character. |
+| [Affine](../frontend/demos/classicalV2Lessons.ts), `classicalV2Documents('affine', true)` | `/learning/affine-v2`. Enter `α?β` with `a = 2` and `b = -1`. | `😀?β`, with the formula `y = (a × x + b) mod 5`. |
+| [Substitution](../frontend/demos/classicalV2Lessons.ts), `classicalV2Documents('substitution', true)` | `/learning/substitution-v2`. Enter `α?β` using the default permutation. Then enter `😀?γ` and choose Decrypt. | `😀?γ`, then `α?β`, with direct symbol mappings. |
+| [Columnar transposition](../frontend/demos/classicalV2Lessons.ts), `classicalV2Documents('transposition', true)` | `/learning/transposition-v2`. Enter `ABCDE` with rows 3. Then enter `ADBEC` and choose Decrypt. | `ADBEC`, then `ABCDE`. The grid shows the incomplete empty cell. |
 
 The summary has exactly Stage, Baseline result, Changed result, Changed bits and
 Ratio, or 阶段, 基准结果, 改变后结果, 改变位数 and 比例. There is no visible
@@ -285,6 +274,78 @@ marks under [P13-SUMMARY-2](https://github.com/CSUWangj/cryptography-learning/is
 Inline pairs, persistent underlines and explicit gaps remain independent of
 lineage selection. See the [evidence map](v1.3-delivery-evidence.md) for runnable
 integration checks and the limits of complete-schedule browser evidence.
+
+### Author same-Step classical editors
+
+A v2 Step can opt into editors beside its own classical visualization. List
+each editable Lesson input in the Step's `inputs` and bind that input to an
+operand of the operation through `execute.bindings`. Omitted editors leave
+their values fixed on this Step. A constant or an earlier Step output can supply
+a read-only operand. To make the Step's base alphabet editable, add
+`edit_alphabet` with the graph mapping ID and a locale text ID for its label.
+Keep the authored default in `graphs.<graph>.alphabetMappings`. Resolve all
+prompts in both Lesson locales.
+
+This is the Step from the [runnable Caesar demo](../frontend/demos/classicalV2Lessons.ts).
+The `cipher` graph has one classical operation and binds its operands to
+`core.source@1` nodes. The classical descriptor binds `plaintext` and `policy`
+to the values used in the execution, and `ciphertext` and `trace` to the same
+Step's result. Transposition uses its descriptor-free grid.
+
+```yaml
+- id: encrypt
+  execute:
+    graph: cipher
+    bindings:
+      message.value: {input: message}
+      rotation.value: {input: rotation}
+      policy.value: {input: policy}
+  visualizer:
+    id: classical-cipher@1
+    bindings:
+      plaintext: {input: message}
+      ciphertext: {step: encrypt, output: cipher.text}
+      policy: {input: policy}
+      trace: {step: encrypt, trace: output}
+  inputs:
+    - {input: message, prompt: message}
+    - {input: rotation, prompt: rotation}
+    - {input: policy, prompt: policy}
+  edit_alphabet: {mapping: custom, prompt: alphabet}
+```
+
+Enter at least two Unicode code points with no duplicates. The alphabet editor
+keeps them in the order entered.
+In same-Step alphabet, message and text key editors, type `\r` for a carriage
+return and `\\` for a backslash. Press Enter for a line feed. Pasting inserts
+the literal clipboard text.
+
+An alphabet change leaves
+the message, key and parameter drafts as entered and validates them against the
+new alphabet. A substitution key is a separate `alphabet-text` input that must
+list every symbol of the current base alphabet exactly once. Transposition uses
+free text. Vigenere, substitution and transposition offer their existing
+encrypt/decrypt directions. Caesar uses a signed shift, and affine uses its
+existing transform with `a` and `b`.
+
+Valid committed edits execute automatically on the current Step. An invalid
+draft stays visible with its field error and does not execute. If a previous
+successful result exists, Learning keeps its visualization and labels it as
+previous until a current result arrives. The visualization uses the alphabet
+and operands captured by the execution that produced the result. Read-only
+views that reference an earlier Step do not gain an editor for that Step.
+Caesar's reel previews during dragging and commits the shift on release.
+The reel also supports keyboard commits.
+
+Input drafts survive Step or language changes in the same Lesson. An alphabet
+edit applies to its declaring Step. Reload or leave and reenter the Lesson to
+restore authored defaults.
+
+All classical integrations must support applicable per-field editors, base
+alphabet editing where the operation uses an alphabet, and automatic execution
+beside the visualization. When adding a classical operation, connect these
+capabilities to its own operands, validation and presentation and provide a
+runnable example. See the [operations guide](OPERATIONS.md#classical).
 
 ## Avalanche declarations
 

@@ -1,12 +1,14 @@
 import { expect, test } from '@playwright/test'
 import { caesarV2Documents } from '../demos/caesarLesson'
+import { classicalV2Documents } from '../demos/classicalV2Lessons'
 
 for (const copy of [
-  { locale: 'en-US', message: 'Message', shiftInput: 'Signed shift', control: 'Caesar shift', next: 'Next', previous: 'Previous', region: 'Classical cipher position mapping', outputs: 'Graph outputs', preview: 'Preview shift: ', committed: 'Committed shift: ', moves: 'moves' },
-  { locale: 'zh-CN', message: '消息', shiftInput: '有符号位移', control: '凯撒位移', next: '下一步', previous: '上一步', region: '古典密码位置映射', outputs: '图输出', preview: '预览位移：', committed: '已提交位移：', moves: '移动' },
+  { locale: 'en-US', message: 'Message', shiftInput: 'Signed shift', control: 'Caesar shift', region: 'Classical cipher position mapping', outputs: 'Graph outputs', preview: 'Preview shift: ', committed: 'Committed shift: ', moves: 'moves' },
+  { locale: 'zh-CN', message: '消息', shiftInput: '有符号位移', control: '凯撒位移', region: '古典密码位置映射', outputs: '图输出', preview: '预览位移：', committed: '已提交位移：', moves: '移动' },
 ]) {
   test(`previews and commits the real v2 Caesar Lesson in ${copy.locale} (#145)`, async ({ page }, testInfo) => {
     test.skip(!!process.env.PLAYWRIGHT_BASE_URL, 'uses synthetic Lesson documents through the real Learning route')
+    const documents = classicalV2Documents('caesar', true)
     const reducedMotion = copy.locale === 'zh-CN' ? 'reduce' : 'no-preference'
     await page.emulateMedia({ colorScheme: 'light', reducedMotion })
     await page.addInitScript((locale) => {
@@ -30,8 +32,8 @@ for (const copy of [
       }
       if (operation.operationName !== 'LessonDocuments') throw new Error(`Unexpected operation: ${operation.operationName}`)
       await route.fulfill({ json: { data: { lessonDocuments: {
-        lesson: caesarV2Documents.lesson,
-        locale: caesarV2Documents.locales[operation.variables.language] ?? null,
+        lesson: documents.lesson,
+        locale: documents.locales[operation.variables.language] ?? null,
       } } } })
     })
     const errors: string[] = []
@@ -41,7 +43,6 @@ for (const copy of [
     const executions = () => page.evaluate(() => (window as Window & { caesarExecutions: { id: string, shift: number }[] }).caesarExecutions)
     await page.goto('/learning/caesar-v2')
     await page.getByRole('textbox', { name: copy.message, exact: true }).fill('αβγδ😀 '.repeat(6) + '?')
-    await page.getByRole('button', { name: copy.next, exact: true }).click()
     const outputs = page.getByRole('table', { name: copy.outputs, exact: true })
     await expect(outputs).toContainText('βγδ😀α '.repeat(6) + '?')
     expect(workers.some((url) => url.includes('worker'))).toBe(true)
@@ -69,11 +70,11 @@ for (const copy of [
     await expect(outputs).toContainText('δ😀αβγ '.repeat(6) + '?')
     await expect(region.getByText(`${copy.committed}3`, { exact: true })).toBeVisible()
     const released = await executions()
-    expect(released.slice(before.length).some(({ id, shift }) => shift === 3 && !before.some((old) => old.id === id))).toBe(true)
+    expect(released).toHaveLength(before.length + 1)
+    expect(released.at(-1)).toMatchObject({ shift: 3 })
+    expect(before.some(({ id }) => id === released.at(-1)?.id)).toBe(false)
 
-    await page.getByRole('button', { name: copy.previous, exact: true }).click()
     await expect(page.getByRole('textbox', { name: copy.shiftInput, exact: true })).toHaveValue('3')
-    await page.getByRole('button', { name: copy.next, exact: true }).click()
     await control.focus()
     for (let shift = 2; shift >= -1; shift -= 1) {
       await control.press('ArrowDown')
@@ -114,8 +115,22 @@ for (const copy of [
     }
     expect(colors[0]).not.toBe(colors[1])
     expect(colors[2]).not.toBe(colors[3])
-    await page.getByRole('button', { name: copy.previous, exact: true }).click()
-    await expect(page.getByRole('textbox', { name: copy.shiftInput, exact: true })).toHaveValue('-1')
+    await region.evaluate((element) => {
+      const transitions: string[] = []
+      element.parentElement?.addEventListener('transitionrun', (event) => {
+        if (event.target instanceof HTMLElement && event.target.closest('[data-mapped="true"]')) {
+          transitions.push((event as TransitionEvent).propertyName)
+        }
+      })
+      Object.assign(window, { reelTransitions: transitions })
+    })
+    const shiftInput = page.getByRole('textbox', { name: copy.shiftInput, exact: true })
+    await shiftInput.fill('-2')
+    await expect(outputs).toContainText('δ😀αβγ '.repeat(6) + '?')
+    const transitions = () => page.evaluate(() => (window as Window & { reelTransitions: string[] }).reelTransitions)
+    if (reducedMotion === 'no-preference') await expect.poll(transitions).toContain('transform')
+    else expect(await transitions()).toEqual([])
+    await expect(shiftInput).toHaveValue('-2')
     expect(errors).toEqual([])
   })
 }

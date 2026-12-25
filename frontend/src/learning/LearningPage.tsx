@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState, type PropsWithChildren } from 'react'
-import { Breadcrumb, Breadcrumbs, Button, Callout, Card, H2, H3, InputGroup, Spinner } from '@blueprintjs/core'
+import { Breadcrumb, Breadcrumbs, Button, Callout, Card, H2, H3, HTMLSelect, InputGroup, Spinner, TextArea } from '@blueprintjs/core'
 import styled from '@emotion/styled'
 import { useApolloClient } from '@apollo/client/react'
 import { Link, Route, Switch, useHistory, useParams } from 'react-router-dom'
@@ -14,7 +14,6 @@ import {
   type BrowserLessonSession,
   type LessonDocuments as RuntimeLessonDocuments,
   type LessonSessionState,
-  type LessonValueReference,
 } from 'lesson_runtime'
 import { hex, type AlphabetPolicyValue, type AlphabetTextValue, type CryptoValue, type Diagnostic } from 'crypto_graph'
 import { RenderHost, visualizerCatalog } from '../visualizers'
@@ -31,6 +30,44 @@ const LearningFrame = styled(Card)`
   width: 100%;
 
   .learning-prose {
+    margin-inline: auto;
+    max-width: 60rem;
+  }
+
+  .learning-editors {
+    display: grid;
+    gap: 12px;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr));
+    margin: 16px auto;
+    max-width: 60rem;
+  }
+
+  .learning-editors label {
+    display: block;
+    margin-bottom: 4px;
+  }
+
+  .learning-editors textarea {
+    display: block;
+    resize: vertical;
+  }
+
+  .learning-editor-help {
+    color: ${learningColors.mutedText};
+    font-size: 0.875rem;
+    grid-column: 1 / -1;
+  }
+
+  .learning-editor-help summary {
+    cursor: pointer;
+    width: fit-content;
+  }
+
+  .learning-editor-help p {
+    margin: 4px 0 0;
+  }
+
+  .learning-classical-result {
     margin-inline: auto;
     max-width: 60rem;
   }
@@ -102,7 +139,7 @@ const diagnosticText = (value: Diagnostic, t: TFunction<'translations'>): string
   `${value.code}: ${lessonDiagnosticCodes.has(value.code) ? t(`learning.runtime.${value.code}`, { defaultValue: value.message }) : value.message}${value.path ? ` (${value.path})` : ''}${value.span ? ` ${t('learning.diagnosticLocation', { file: value.span.file, line: value.span.line, column: value.span.column })}` : ''}`
 
 const classicalCipherData = (
-  step: { readonly id: string, readonly execute?: { readonly graph: string, readonly bindings: Readonly<Record<string, LessonValueReference>> }, readonly visualizer?: { readonly id: string, readonly bindings?: Readonly<Record<string, unknown>> } },
+  step: BrowserLessonSession['lesson']['steps'][number],
   lesson: BrowserLessonSession['lesson'],
   state: LessonSessionState,
 ) => {
@@ -119,33 +156,43 @@ const classicalCipherData = (
     const resolved = input ?? output ?? (typeof reference.constant === 'string' ? lesson.constants[reference.constant] : undefined)
     return typeof resolved === 'string' ? undefined : resolved
   }
-  const plaintext = value(step.visualizer.bindings?.plaintext)
-  const ciphertext = value(step.visualizer.bindings?.ciphertext)
-  const policy = value(step.visualizer.bindings?.policy)
-  if (plaintext?.type.family !== 'alphabet-text' || ciphertext?.type.family !== 'alphabet-text' || policy?.type.family !== 'alphabet-policy') return undefined
-  const input = plaintext as AlphabetTextValue
-  const output = ciphertext as AlphabetTextValue
   const outputBinding = step.visualizer.bindings?.ciphertext as { step?: string, output?: string } | undefined
   const outputStep = lesson.graphs[step.execute.graph]?.graph.schema === 2
     ? lesson.steps.find((candidate) => candidate.id === outputBinding?.step) ?? step : step
   const execution = outputStep.execute
   const compiledGraph = execution && lesson.graphs[execution.graph]
-  const graph = compiledGraph?.graph
-  const mapping = graph?.alphabetMappings?.find((item) => item.id === input.type.mapping)
+  const captured = state.snapshots[outputStep.id] || (outputStep.id === step.id && step.classicalEdit)
+    ? state.classicalResults[outputStep.id] : undefined
+  const snapshot = captured?.snapshot ?? state.snapshots[outputStep.id]
+  const graph = captured?.graph ?? compiledGraph?.graph
   const outputPath = outputBinding?.output && (compiledGraph?.outputAliases?.[outputBinding.output] ?? outputBinding.output)
   const node = graph?.nodes.find((candidate) => `${candidate.id}.text` === outputPath)
   const operand = (name: string): CryptoValue | undefined => {
     const port = node?.inputs?.[name]
-    const event = port && state.snapshots[outputStep.id]?.trace.find((item) => item.path === `${port.node}.${port.port}`)
-    return event && 'value' in event ? event.value : undefined
+    if (!port) return undefined
+    const path = `${port.node}.${port.port}`
+    const event = snapshot?.trace.find((item) => item.path === path)
+    return captured?.inputs[path] ?? (event && 'value' in event ? event.value : undefined)
   }
+  const plaintext = (graph?.schema === 2 ? operand('text') : undefined) ?? value(step.visualizer.bindings?.plaintext)
+  const ciphertext = (outputBinding?.step === outputStep.id && outputPath ? snapshot?.outputs[outputPath] : undefined)
+    ?? value(step.visualizer.bindings?.ciphertext)
+  const policy = (graph?.schema === 2 ? operand('policy') : undefined) ?? value(step.visualizer.bindings?.policy)
+  if (plaintext?.type.family !== 'alphabet-text' || ciphertext?.type.family !== 'alphabet-text' || policy?.type.family !== 'alphabet-policy') return undefined
+  const input = plaintext as AlphabetTextValue
+  const output = ciphertext as AlphabetTextValue
+  const mapping = graph?.alphabetMappings?.find((item) => item.id === input.type.mapping)
   const key = node?.operation === 'classical.vigenere@1' ? operand('key') : undefined
   const a = node?.operation === 'classical.affine@1' ? operand('a') : undefined
   const b = node?.operation === 'classical.affine@1' ? operand('b') : undefined
   const directionPort = node?.operation === 'classical.caesar@1' ? node.inputs?.shift
     : node?.operation === 'classical.vigenere@1' ? node.inputs?.direction : undefined
   const directionBinding = directionPort && execution?.bindings[`${directionPort.node}.${directionPort.port}`]
-  const directionValue = directionBinding && value(directionBinding)
+  const directionValue = operand(node?.operation === 'classical.caesar@1' ? 'shift' : 'direction')
+    ?? (directionBinding && value(directionBinding))
+  const shiftInput = outputStep.id === step.id && directionBinding && 'input' in directionBinding
+    && (!step.classicalEdit || step.inputs?.some(({ input: id }) => id === directionBinding.input))
+    ? directionBinding.input : undefined
   const motionDirection = directionValue && 'value' in directionValue
     ? directionValue.value === 'decrypt' || (typeof directionValue.value === 'number' && directionValue.value < 0) ? -1 as const : 1 as const
     : undefined
@@ -157,9 +204,51 @@ const classicalCipherData = (
         ? { a: a.value, b: b.value } : undefined,
       caesar: graph?.schema === 2 && node?.operation === 'classical.caesar@1'
         && directionValue && 'value' in directionValue && typeof directionValue.value === 'number'
-        ? { shift: directionValue.value, input: outputStep.id === step.id && directionBinding && 'input' in directionBinding ? directionBinding.input : undefined }
+        ? { shift: directionValue.value, input: shiftInput }
         : undefined }
     : undefined
+}
+
+const displayCodePoints = (draft: string): string => draft.replaceAll('\\', '\\\\').replaceAll('\r', '\\r')
+const readCodePoints = (display: string): string => display.replace(/\\[\\r]/g, (escape) => escape === '\\r' ? '\r' : '\\')
+
+const CodePointEditor: React.FC<{
+  id: string
+  draft: string
+  label: string
+  error?: string
+  onDraft: (draft: string) => void
+}> = ({ id, draft, label, error, onDraft }) => {
+  const [display, setDisplay] = useState(() => displayCodePoints(draft))
+  const update = (next: string) => {
+    setDisplay(next)
+    onDraft(readCodePoints(next))
+  }
+  return <div>
+    <label htmlFor={id}>{label}</label>
+    <TextArea
+      id={id}
+      fill
+      value={readCodePoints(display) === draft ? display : displayCodePoints(draft)}
+      aria-invalid={error ? true : undefined}
+      aria-describedby={error ? `${id}-error` : undefined}
+      onChange={(event) => update(event.target.value)}
+      onPaste={(event) => {
+        event.preventDefault()
+        const field = event.currentTarget
+        const before = displayCodePoints(readCodePoints(field.value.slice(0, field.selectionStart)))
+        const pasted = displayCodePoints(event.clipboardData.getData('text/plain'))
+        const after = displayCodePoints(readCodePoints(field.value.slice(field.selectionEnd)))
+        const next = before + pasted + after
+        field.setRangeText(next, 0, field.value.length)
+        const cursor = before.length + pasted.length
+        field.setSelectionRange(cursor, cursor)
+        update(next)
+      }}
+      rows={1}
+    />
+    {error && <Callout id={`${id}-error`} intent="danger" role="status">{error}</Callout>}
+  </div>
 }
 
 const LessonCatalog: React.FC = () => {
@@ -181,6 +270,17 @@ const LessonCatalog: React.FC = () => {
   </div>
 }
 
+const PreviousResultNotice: React.FC<{ immediate: boolean }> = ({ immediate }) => {
+  const { t } = useTranslation()
+  const [elapsed, setElapsed] = useState(false)
+  useEffect(() => {
+    if (immediate) return
+    const timer = window.setTimeout(() => setElapsed(true), 1000)
+    return () => window.clearTimeout(timer)
+  }, [immediate])
+  return immediate || elapsed ? <Callout intent="warning" role="status">{t('learning.previousResult')}</Callout> : null
+}
+
 const LessonView: React.FC = () => {
   const { lessonId } = useParams<LessonRoute>()
   const { i18n, t } = useTranslation()
@@ -191,6 +291,7 @@ const LessonView: React.FC = () => {
   const session = useRef<BrowserLessonSession | null>(null)
   const activeLesson = useRef<string | null>(null)
   const [load, setLoad] = useState<LoadState>({ status: 'loading' })
+  const [editRevision, setEditRevision] = useState(0)
   const [visualizerSurface, setVisualizerSurface] = useState<HTMLDivElement | null>(null)
   const [visualizerDimensions, setVisualizerDimensions] = useState({ width: 0, height: 0 })
   const [reducedMotion, setReducedMotion] = useState(false)
@@ -251,9 +352,12 @@ const LessonView: React.FC = () => {
         session.current = created.value
         activeLesson.current = lessonId
       }
-      const entered = await session.current!.enter()
-      if (!disposed) {
-        if (entered.ok) setLoad({ status: 'ready', state: entered.value })
+      const current = session.current!
+      const entered = await current.enter()
+      if (!disposed && session.current === current) {
+        if (entered.ok || entered.diagnostics.every(({ code }) => code === 'lesson.execution-cancelled')) {
+          setLoad({ status: 'ready', state: current.state() })
+        }
         else setLoad({ status: 'error', diagnostics: entered.diagnostics })
       }
     }
@@ -309,6 +413,7 @@ const LessonView: React.FC = () => {
   const current = session.current!
   const state = load.state
   const step = current.lesson.steps[state.stepIndex]
+  const lastStep = state.stepIndex === current.lesson.steps.length - 1
   const scheduleStep = step.overlay && current.lesson.steps.find((candidate) => candidate.id === step.overlay!.step)
   const scheduleComparison = step.overlay && state.comparisons[step.overlay.step]
   const scheduleExecution = step.overlay && (state.snapshots[step.overlay.step] ?? scheduleComparison?.executions.baseline)
@@ -318,13 +423,53 @@ const LessonView: React.FC = () => {
   const checkResult = state.checkResults[step.id]
   const acceptedDiagnostic = state.acceptedDiagnostics[step.id]
   const executionDiagnostic = state.executionDiagnostics[step.id]
+  const retryableExecution = step.execute && !step.visualizer?.compare &&
+    (executionDiagnostic?.code === 'execution.timeout' || executionDiagnostic?.code === 'execution.worker-error')
+  const terminalAction = lastStep && (
+    (step.visualizer?.compare && !state.comparisons[step.id] && 'learning.runComparison') ||
+    (retryableExecution && 'learning.retryExecution') ||
+    (!step.execute && step.check?.kind === 'equal' && !checkResult && 'learning.check')
+  )
+  const captured = step.classicalEdit ? state.classicalResults[step.id] : undefined
+  const shownExecution = state.snapshots[step.id] ?? captured?.snapshot
+  const previousResult = Boolean(captured && !state.snapshots[step.id])
   const cipher = classicalCipherData(step, current.lesson, state)
-  const caesarInput = cipher?.caesar?.input
-  const next = async () => {
-    const result = await current.next()
-    if (!result.ok) setLoad({ status: 'error', diagnostics: result.diagnostics })
-    else setLoad({ status: 'ready', state: result.value })
+  const caesarInput = previousResult ? undefined : cipher?.caesar?.input
+  const publishExecution = async (pending: ReturnType<BrowserLessonSession['enter']>) => {
+    const result = await pending
+    if (session.current !== current) return
+    if (result.ok) refresh()
+    else if (!result.diagnostics.every(({ code }) => code === 'lesson.execution-cancelled')) {
+      setLoad({ status: 'error', diagnostics: result.diagnostics })
+    }
   }
+  const executeEdit = () => {
+    const pending = current.enter()
+    setEditRevision((revision) => revision + 1)
+    refresh()
+    void publishExecution(pending)
+  }
+  const navigate = async (direction: 'next' | 'previous') => {
+    if (direction === 'next') {
+      const pending = current.next()
+      if (step.classicalEdit || current.lesson.steps[current.state().stepIndex].classicalEdit) refresh()
+      await publishExecution(pending)
+    } else {
+      const pending = current.previous()
+      if (step.classicalEdit || current.lesson.steps[current.state().stepIndex].classicalEdit) refresh()
+      await pending
+      if (session.current === current) refresh()
+    }
+  }
+  const alphabet = step.classicalEdit?.alphabet
+  const alphabetDiagnostic = state.alphabetDiagnostics[step.id]
+  const showPreviousResultImmediately = previousResult && Boolean(alphabetDiagnostic || acceptedDiagnostic || executionDiagnostic ||
+    step.inputs?.some(({ input }) => state.inputDiagnostics[input]))
+  const alphabetDraft = state.alphabetDrafts[step.id] ?? (alphabet && step.execute
+    ? current.lesson.graphs[step.execute.graph].graph.alphabetMappings?.find(({ id }) => id === alphabet.mapping)?.symbols.join('')
+    : undefined)
+  const fieldDiagnostic = (diagnostic: Diagnostic) => lessonDiagnosticCodes.has(diagnostic.code)
+    ? t(`learning.runtime.${diagnostic.code}`, { defaultValue: diagnostic.message }) : diagnostic.message
 
   const title = catalogLesson?.title?.trim() || `${t('learning.titleUnavailable')} (${lessonId})`
   const category = catalog.categories?.find((item) => item.lessons.some((lesson) => lesson.id === lessonId))
@@ -377,14 +522,45 @@ const LessonView: React.FC = () => {
         <dd>{inputText(state.inputs[option.input], current.lesson.inputs[option.input].encoding)} / {inputText(state.inputs[option.changed], current.lesson.inputs[option.changed].encoding)}</dd>
       </React.Fragment>)}</dl>
     </fieldset>}
-    {step.inputs?.map((input) => {
-      const raw = state.inputs[input.input]
-      const value = inputText(raw, current.lesson.inputs[input.input]?.encoding ?? 'hex')
-      const setInput = (next: string) => { current.setInput(input.input, next); refresh() }
-      return <label key={input.input}>
-        <p>{locale.texts[input.prompt]}</p>
-        {input.type.family === 'alphabet-policy' || input.type.family === 'alphabet-direction'
-          ? <select value={value} onChange={(event) => setInput(event.target.value)}>
+    {(alphabet || step.inputs?.length) ? <div className={step.classicalEdit ? 'learning-editors' : undefined}>
+      {alphabet && <CodePointEditor
+        key={step.id}
+        id="lesson-base-alphabet"
+        draft={alphabetDraft ?? ''}
+        label={locale.texts[alphabet.prompt]}
+        error={alphabetDiagnostic && fieldDiagnostic(alphabetDiagnostic)}
+        onDraft={(draft) => { current.setAlphabet(draft); executeEdit() }}
+      />}
+      {step.inputs?.map((input) => {
+        const raw = state.inputs[input.input]
+        const value = (step.classicalEdit ? state.inputDrafts[input.input] : undefined)
+          ?? inputText(raw, current.lesson.inputs[input.input]?.encoding ?? 'hex')
+        const error = state.inputDiagnostics[input.input]
+        const id = `lesson-editor-${input.input}`
+        const props = {
+          id,
+          value,
+          'aria-invalid': error ? true : undefined,
+          'aria-describedby': error ? `${id}-error` : undefined,
+        }
+        const setInput = (next: string) => {
+          current.setInput(input.input, next)
+          if (step.classicalEdit) executeEdit()
+          else refresh()
+        }
+        if (step.classicalEdit && (input.type.family === 'alphabet-text' || input.type.family === 'text')) {
+          return <CodePointEditor
+            key={`${step.id}:${input.input}`}
+            id={id}
+            draft={value}
+            label={locale.texts[input.prompt]}
+            error={error && fieldDiagnostic(error)}
+            onDraft={setInput}
+          />
+        }
+        const Select = step.classicalEdit ? HTMLSelect : 'select'
+        const control = input.type.family === 'alphabet-policy' || input.type.family === 'alphabet-direction'
+          ? <Select {...props} {...(step.classicalEdit ? { fill: true } : {})} onChange={(event) => setInput(event.target.value)}>
             {input.type.family === 'alphabet-policy'
               ? <>
                 <option value="preserve">{t('learning.policy.preserve')}</option>
@@ -394,30 +570,45 @@ const LessonView: React.FC = () => {
                 <option value="encrypt">{t('learning.direction.encrypt')}</option>
                 <option value="decrypt">{t('learning.direction.decrypt')}</option>
               </>}
-          </select>
+          </Select>
           : <InputGroup
-            value={value}
-            inputMode={input.type.family === 'integer' ? 'numeric' : undefined}
+            {...props}
+            inputMode={!step.classicalEdit && input.type.family === 'integer' ? 'numeric' : undefined}
             onChange={(event) => setInput(event.target.value)}
-          />}
-        {state.inputDiagnostics[input.input] && <Callout intent="danger">{lessonDiagnosticCodes.has(state.inputDiagnostics[input.input].code)
-          ? t(`learning.runtime.${state.inputDiagnostics[input.input].code}`, { defaultValue: state.inputDiagnostics[input.input].message })
-          : state.inputDiagnostics[input.input].message}</Callout>}
-      </label>
-    })}
-    {step.execute && state.snapshots[step.id] && <table>
+          />
+        const feedback = error && <Callout id={`${id}-error`} intent="danger" role="status">{fieldDiagnostic(error)}</Callout>
+        return step.classicalEdit ? <div key={input.input}>
+          <label htmlFor={id}>{locale.texts[input.prompt]}</label>
+          {control}
+          {feedback}
+        </div> : <label key={input.input}>
+          <p>{locale.texts[input.prompt]}</p>
+          {control}
+          {feedback}
+        </label>
+      })}
+      {step.classicalEdit && (alphabet || step.inputs?.some(({ type }) => type.family === 'alphabet-text' || type.family === 'text')) && <details className="learning-editor-help">
+        <summary>{t('learning.codePointInputHelp')}</summary>
+        <p>{t('learning.codePointInputHint')}</p>
+      </details>}
+    </div> : null}
+    {previousResult && <PreviousResultNotice
+      key={`${lessonId}:${state.stepIndex}:${editRevision}:${showPreviousResultImmediately}`}
+      immediate={showPreviousResultImmediately}
+    />}
+    {step.execute && shownExecution && <table className={step.classicalEdit ? 'learning-classical-result' : undefined}>
       <caption>{t('learning.outputs')}</caption>
       <thead><tr><th>{t('learning.output')}</th><th>{t('learning.value')}</th></tr></thead>
-      <tbody>{Object.entries(state.snapshots[step.id].outputs).map(([name, value]) => <tr key={name}><th>{name}</th><td>{valueText(value)}</td></tr>)}</tbody>
+      <tbody>{Object.entries(shownExecution.outputs).map(([name, value]) => <tr key={name}><th>{name}</th><td>{valueText(value)}</td></tr>)}</tbody>
     </table>}
-    {(step.visualizer || step.execute) && (state.comparisons[step.id] || state.snapshots[step.id]) && <div className="learning-trace" ref={setVisualizerSurface}>
+    {(step.visualizer || step.execute) && (state.comparisons[step.id] || shownExecution) && <div className={step.classicalEdit ? 'learning-trace learning-classical-result' : 'learning-trace'} ref={setVisualizerSurface}>
       <RenderHost
         comparison={state.comparisons[step.id]}
         dimensions={visualizerDimensions}
-        execution={state.snapshots[step.id]}
+        execution={shownExecution}
         allSnapshots={state.snapshots}
         executionBindings={step.execute?.bindings}
-        executionIdentity={state.executionIdentities[step.id] ?? step.id}
+        executionIdentity={state.executionIdentities[step.id] ?? captured?.identity ?? step.id}
         invocation={step.visualizer}
         presentation={step.presentation}
         compiledGraph={step.visualizer?.compare ? current.lesson.graphs[step.visualizer.compare.graph] : step.execute ? current.lesson.graphs[step.execute.graph] : undefined}
@@ -441,15 +632,12 @@ const LessonView: React.FC = () => {
           affine: cipher.affine,
           caesar: cipher.caesar && {
             shift: cipher.caesar.shift,
-            onCommit: caesarInput ? async (shift) => {
+            onCommit: caesarInput ? (shift) => {
               restoreCaesarFocus.current = visualizerSurface?.contains(document.activeElement) ?? false
               const changed = current.setInput(caesarInput, String(shift))
               if (!changed.ok) { refresh(); return }
-              const result = await current.enter()
-              if (result.ok) setLoad({ status: 'ready', state: result.value })
-              else if (!result.diagnostics.every(({ code }) => code === 'lesson.execution-cancelled')) {
-                setLoad({ status: 'error', diagnostics: result.diagnostics })
-              }
+              if (step.classicalEdit) executeEdit()
+              else void publishExecution(current.enter())
             } : undefined,
           },
           policy: cipher.policy,
@@ -474,10 +662,15 @@ const LessonView: React.FC = () => {
     {checkResult && <Callout intent={checkResult.kind === 'equal' ? (checkResult.matched ? 'success' : 'warning') : (checkResult.correct ? 'success' : 'warning')}>
       {locale.texts[checkResult.feedback]}
     </Callout>}
-    <p>
-      <Button disabled={state.stepIndex === 0} onClick={() => void current.previous().then((previous) => setLoad({ status: 'ready', state: previous }))}>{t('learning.previous')}</Button>
-      <Button onClick={() => void next()}>{t('learning.next')}</Button>
-    </p>
+    {(!step.classicalEdit || current.lesson.steps.length > 1) && <p>
+      <Button disabled={state.stepIndex === 0} onClick={() => void navigate('previous')}>{t('learning.previous')}</Button>
+      <Button disabled={lastStep} onClick={() => void navigate('next')}>{t('learning.next')}</Button>
+      {terminalAction && <Button onClick={() => void publishExecution(current.runStepAction(step.id, {
+        retryExecution: terminalAction === 'learning.retryExecution',
+      }))}>
+        {t(terminalAction)}
+      </Button>}
+    </p>}
   </>
 }
 

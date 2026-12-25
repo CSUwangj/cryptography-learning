@@ -47,7 +47,10 @@ export const ClassicalCipherRenderer: React.FC<{
   useEffect(() => {
     setSettled(reducedMotion)
     if (!reducedMotion && !direct) {
-      const frame = requestAnimationFrame(() => setSettled(true))
+      // Paint the starting position before transitioning to the result.
+      let frame = requestAnimationFrame(() => {
+        frame = requestAnimationFrame(() => setSettled(true))
+      })
       return () => cancelAnimationFrame(frame)
     }
   }, [positions, reducedMotion, motionDirection, direct])

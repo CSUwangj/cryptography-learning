@@ -7,6 +7,7 @@ import {
   operationManifests,
   words,
   type AuthoredGraph,
+  type AuthoredNode,
   type CompiledGraph,
   type CryptoValue,
   type Diagnostic,
@@ -112,6 +113,10 @@ export type CompiledStep = {
   readonly prose?: string
   readonly bitFlip?: readonly { readonly input: string, readonly changed: string, readonly prompt: string }[]
   readonly inputs?: readonly { readonly input: string, readonly prompt: string, readonly type: PortType }[]
+  readonly classicalEdit?: {
+    readonly node: AuthoredNode
+    readonly alphabet?: { readonly mapping: string, readonly prompt: string }
+  }
   readonly execute?: { readonly graph: string, readonly bindings: Readonly<Record<string, LessonValueReference>> }
   readonly presentation?: LessonPresentation
   readonly overlay?: { readonly step: string, readonly anchors: readonly { readonly cipherRow: string, readonly scheduleRow: string, readonly round: number }[] }
@@ -897,13 +902,13 @@ export const compileLesson = (documents: LessonDocuments, catalog?: VisualizerCa
     const path = `steps.${index}`
     const step = requireMap(raw, path, lesson.spans, diagnostics)
     if (!step) continue
-    checkFields(step, ['id', 'prose', 'bit_flip', 'inputs', 'execute', 'presentation', 'visualizer', 'accepted_error_codes', 'check'], path, lesson.spans, diagnostics)
+    checkFields(step, ['id', 'prose', 'bit_flip', 'inputs', 'edit_alphabet', 'execute', 'presentation', 'visualizer', 'accepted_error_codes', 'check'], path, lesson.spans, diagnostics)
     if (typeof step.id !== 'string' || !identifier.test(step.id) || stepIds.has(step.id)) {
       diagnostics.push(diagnostic('lesson.invalid-input', 'Step ID is invalid or duplicated.', `${path}.id`, lesson.spans.get(`${path}.id`)))
       continue
     }
     stepIds.add(step.id)
-    const compiled: { id: string, prose?: string, bitFlip?: CompiledStep['bitFlip'], inputs?: { input: string, prompt: string, type: PortType }[], execute?: { graph: string, bindings: Record<string, LessonValueReference> }, presentation?: LessonPresentation, overlay?: CompiledStep['overlay'], visualizer?: CompiledStep['visualizer'], acceptedErrorCodes?: string[], check?: LessonCheck } = { id: step.id }
+    const compiled: { id: string, prose?: string, bitFlip?: CompiledStep['bitFlip'], inputs?: { input: string, prompt: string, type: PortType }[], execute?: { graph: string, bindings: Record<string, LessonValueReference> }, classicalEdit?: CompiledStep['classicalEdit'], presentation?: LessonPresentation, overlay?: CompiledStep['overlay'], visualizer?: CompiledStep['visualizer'], acceptedErrorCodes?: string[], check?: LessonCheck } = { id: step.id }
     if (typeof step.prose === 'string') {
       compiled.prose = step.prose
       textIds.add(step.prose)
@@ -954,7 +959,6 @@ export const compileLesson = (documents: LessonDocuments, catalog?: VisualizerCa
       compiled.bitFlip = options
     }
     if (step.execute !== undefined) {
-      if (step.inputs !== undefined) diagnostics.push(diagnostic('lesson.invalid-input', 'A Step cannot request inputs and execute a graph.', path, lesson.spans.get(path)))
       const execute = requireMap(step.execute, `${path}.execute`, lesson.spans, diagnostics)
       if (execute) {
         checkFields(execute, ['graph', 'bindings'], `${path}.execute`, lesson.spans, diagnostics)
@@ -1217,6 +1221,54 @@ export const compileLesson = (documents: LessonDocuments, catalog?: VisualizerCa
       if (overlayRequested && bindings.length) compiled.overlay = {
         step: bindings[0].reference.step,
         anchors: bindings.map(({ node, scheduleRow }) => ({ cipherRow: `${node.id}.value`, scheduleRow, round: node.round! })),
+      }
+    }
+    if ((step.inputs !== undefined && step.execute !== undefined) || step.edit_alphabet !== undefined) {
+      const info = compiled.execute && graphInfo[compiled.execute.graph]
+      const graph = info?.graph
+      const operations = graph?.graph.nodes.filter((node) => node.operation !== 'core.source@1')
+      const node = operations?.length === 1 ? operations[0] : undefined
+      const transposition = node?.operation === 'classical.transposition@1'
+      const output = fields(compiled.visualizer?.bindings?.ciphertext)
+      const outputPath = output && typeof output.output === 'string'
+        ? graph?.outputAliases?.[output.output] ?? output.output : undefined
+      const ports = Object.fromEntries(Object.entries(node?.inputs ?? {}).map(([name, ref]) =>
+        [name, compiled.execute?.bindings[`${ref.node}.${ref.port}`]]))
+      const sameReference = (left: unknown, right: LessonValueReference | undefined): boolean =>
+        right !== undefined && Object.entries(right).every(([key, value]) => fields(left)?.[key] === value)
+      const ownsPresentation = transposition ? !compiled.visualizer && !compiled.presentation
+        && info?.outputTypes[`${node?.id}.text`] !== undefined
+        : compiled.visualizer?.id === 'classical-cipher@1' && !compiled.visualizer.compare && !compiled.presentation
+          && output?.step === step.id && outputPath === `${node?.id}.text`
+          && fields(compiled.visualizer.bindings?.trace)?.step === step.id
+          && sameReference(compiled.visualizer.bindings?.plaintext, ports.text)
+          && sameReference(compiled.visualizer.bindings?.policy, ports.policy)
+      if (!isV2 || !node?.operation?.startsWith('classical.') || !ownsPresentation) {
+        diagnostics.push(diagnostic('lesson.invalid-input', 'Same-Step editors require a v2 classical execution using source operands and its own presentation.', path, lesson.spans.get(path)))
+      } else {
+        compiled.classicalEdit = { node }
+        const editable = new Set(Object.values(ports).flatMap((ref) => ref && 'input' in ref ? [ref.input] : []))
+        const requested = compiled.inputs?.map(({ input }) => input) ?? []
+        if (new Set(requested).size !== requested.length || requested.some((id) => !editable.has(id))) {
+          diagnostics.push(diagnostic('lesson.invalid-input', 'Same-Step editors must identify distinct Lesson inputs bound to this operation.', `${path}.inputs`, lesson.spans.get(`${path}.inputs`)))
+        }
+        if (step.edit_alphabet !== undefined) {
+          const alphabetPath = `${path}.edit_alphabet`
+          const alphabet = requireMap(step.edit_alphabet, alphabetPath, lesson.spans, diagnostics)
+          if (alphabet) {
+            checkFields(alphabet, ['mapping', 'prompt'], alphabetPath, lesson.spans, diagnostics)
+            const textSource = node.inputs?.text
+            const type = textSource && info?.sourceTypes[textSource.node]
+            if (typeof alphabet.mapping !== 'string' || typeof alphabet.prompt !== 'string'
+              || type?.family !== 'alphabet-text' || type.mapping !== alphabet.mapping
+              || !graph?.graph.alphabetMappings?.some(({ id }) => id === alphabet.mapping)) {
+              diagnostics.push(diagnostic('lesson.invalid-input', 'The alphabet editor requires the base mapping ID and a prompt.', alphabetPath, lesson.spans.get(alphabetPath)))
+            } else {
+              compiled.classicalEdit = { node, alphabet: { mapping: alphabet.mapping, prompt: alphabet.prompt } }
+              textIds.add(alphabet.prompt)
+            }
+          }
+        }
       }
     }
     if (step.accepted_error_codes !== undefined) {

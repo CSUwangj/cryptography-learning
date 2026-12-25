@@ -206,12 +206,10 @@ validation; correct the authored graph or use the raw trace. Follow the
 [migration presentation rules](MIGRATION-v2.md#supported-presentation) for
 schedule/overlay declarations and their constraints.
 
-Registering an Operation does not supply a dedicated renderer or new structural
-family. V2 comparison, avalanche and dedicated classical presentations remain
-unsupported. V1 remains supported during v1.2 under
-[ADR 0007](adr/0007-generic-block-cipher-presentation-modes.md); a v2 registration does not
-backport inference, trace conventions or teaching support to the frozen v1 path.
-Do not change existing v1 identities to make a new v2 example work.
+V2 has comparison, avalanche and classical presentations. Each presentation
+defines the graph structure and bindings it accepts. Follow the applicable
+contract when integrating an operation.
+[Supported presentations](MIGRATION-v2.md#supported-presentation)
 
 ## Adaptation checklist
 
@@ -239,10 +237,6 @@ These 30 Operations are registered in the
 [compiled public registry](../frontend/src/crypto_graph/index.ts). The tables
 describe what each one does. Follow its source for exact ports, parameters and
 constraints. Test-only Operations are excluded.
-
-Registration does not guarantee support for a v2 presentation. The
-[presentation and compatibility limits](#keep-bit-semantics-separate-from-presentation)
-above still apply, including the lack of a dedicated v2 classical presentation.
 
 ### Core
 
@@ -301,3 +295,23 @@ reorders text symbols without an alphabet mapping.
 | `classical.substitution@1` | Encrypts or decrypts using a key that lists each alphabet symbol exactly once. | [source](../frontend/src/crypto_graph/classical/substitution.ts) |
 | `classical.vigenere@1` | Encrypts or decrypts with repeating key-symbol shifts. The key advances only when an alphabet symbol is processed. | [source](../frontend/src/crypto_graph/classical/vigenere.ts) |
 | `classical.transposition@1` | Encrypts by filling a grid down columns and reading across rows, or decrypts by reversing that order. It uses 2 through 12 rows and adds no padding. | [source](../frontend/src/crypto_graph/classical/transposition.ts) |
+
+Classical integrations must expose applicable inputs beside the visualization
+through explicit per-field author opt-in. For the existing single-operation
+graphs, declare `inputs` on the executing Step and bind each enabled Lesson
+input to a source operand. The four alphabet-based operations also accept
+`edit_alphabet` on that Step to edit the ordered base mapping. A substitution
+key remains a separate permutation input. Columnar transposition exposes free
+text and rows. Same-Step alphabet, message and text key controls preserve
+carriage returns, line feeds and literal clipboard text. The [entry syntax](MIGRATION-v2.md#author-same-step-classical-editors)
+is shared across those controls.
+
+The Lesson session validates drafts before execution and automatically runs
+valid committed edits through the Worker. Invalid drafts stay visible. Learning
+labels a retained result as previous and uses operands from that execution to
+render it. Caesar commits reel edits on release. Drafts survive Step and
+language changes until the student reloads or leaves the Lesson.
+
+Future classical operations must integrate these capabilities for their
+applicable operands and supply runnable Learning examples.
+[Author same-Step classical editors](MIGRATION-v2.md#author-same-step-classical-editors)

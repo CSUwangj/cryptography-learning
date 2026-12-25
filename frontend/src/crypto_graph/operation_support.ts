@@ -166,6 +166,9 @@ export const validKey = (value: IntegerValue): void => {
 export const modulo = (value: number, modulus: number): number => ((value % modulus) + modulus) % modulus
 export const multiplyModulo = (left: number, right: number, modulus: number): number => Number((BigInt(left) * BigInt(right)) % BigInt(modulus))
 
+export const unmappedSymbol = (symbol: string, index: number): CipherDiagnostic =>
+  new CipherDiagnostic('cipher.unmapped-symbol', 'Strict alphabet policy rejects symbols outside the mapping.', { symbol, index, strict: true })
+
 export const cipherText = (text: AlphabetTextValue, key: (position: number) => number, policy: AlphabetPolicyValue, mappings: ReadonlyMap<string, AlphabetMapping>): AlphabetTextValue => {
   const mapping = mappings.get(text.type.mapping)
   if (!mapping) throw new CipherDiagnostic('cipher.invalid-mapping', 'Cipher text references an unknown alphabet mapping.', { mapping: text.type.mapping })
@@ -173,7 +176,7 @@ export const cipherText = (text: AlphabetTextValue, key: (position: number) => n
   const symbols = text.symbols.map((symbol, index) => {
     const position = positions.get(symbol)
     if (position === undefined) {
-      if (policy.value === 'strict') throw new CipherDiagnostic('cipher.unmapped-symbol', 'Strict alphabet policy rejects symbols outside the mapping.', { symbol, index, strict: true })
+      if (policy.value === 'strict') throw unmappedSymbol(symbol, index)
       return symbol
     }
     return mapping.symbols[key(position)]

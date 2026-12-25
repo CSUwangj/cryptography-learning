@@ -1,6 +1,8 @@
 import { readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { parse, stringify } from 'yaml'
+import { classicalV2Documents } from '../../demos/classicalV2Lessons'
 import { expect, it } from 'vitest'
 import { executeWorkerRequest, hex, type BitsValue } from '../crypto_graph'
 import { visualizerCatalog } from '../visualizers'
@@ -64,4 +66,17 @@ it('preserves the documented five-bit concat value across Steps (#114)', () => {
   if (consumed.kind !== 'snapshot') throw new Error(JSON.stringify(consumed))
   expect(consumed.snapshot.outputs['value.value']).toEqual(value)
   expect(consumed.snapshot.trace).toMatchObject([{ path: 'value.value', value }])
+})
+
+it('validates the documented same-Step declaration through the public Lesson validator', () => {
+  const guide = example('../../MIGRATION-v2.md')
+  const snippet = guide.match(/```yaml\n(- id: encrypt\n[\s\S]*?)\n```/)?.[1]
+  if (!snippet) throw new Error('The documented Caesar Step is missing.')
+  const documents = classicalV2Documents('caesar', true)
+  const lesson = parse(documents.lesson)
+  const [documented] = parse(snippet)
+  expect(documented).toEqual(lesson.steps[0])
+  lesson.steps = [documented]
+  expect(validateLessonDocuments({ ...documents, lesson: stringify(lesson, { aliasDuplicateObjects: false }) }, visualizerCatalog))
+    .toMatchObject({ ok: true, diagnostics: [], dryRun: { steps: [{ id: 'encrypt' }] } })
 })

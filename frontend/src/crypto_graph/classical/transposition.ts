@@ -4,6 +4,12 @@ import { diagnostic, CipherDiagnostic } from '../operation_support'
 
 export type TranspositionParameters = { rows?: number }
 
+export const validateTranspositionRows = (value: number): void => {
+  if (!Number.isSafeInteger(value) || value < 2 || value > 12) {
+    throw new CipherDiagnostic('cipher.invalid-transposition-rows', 'Transposition rows must be an integer from 2 through 12.', { reason: Number.isSafeInteger(value) ? 'range' : 'integer', minimum: 2, maximum: 12 })
+  }
+}
+
 export const transposition: Operation<'classical.transposition@1', TranspositionParameters> = {
   manifest: {
     identity: 'classical.transposition@1',
@@ -26,9 +32,7 @@ export const transposition: Operation<'classical.transposition@1', Transposition
     const input = inputs.text as TextValue
     const rows = inputs.rows as IntegerValue
     const direction = inputs.direction as AlphabetDirectionValue
-    if (!Number.isSafeInteger(rows.value) || rows.value < 2 || rows.value > 12) {
-      throw new CipherDiagnostic('cipher.invalid-transposition-rows', 'Transposition rows must be an integer from 2 through 12.', { reason: Number.isSafeInteger(rows.value) ? 'range' : 'integer', minimum: 2, maximum: 12 })
-    }
+    validateTranspositionRows(rows.value)
     const symbols = input.symbols
     const textValue = (value: readonly string[]): TextValue => ({ type: { family: 'text' }, symbols: [...value] })
     if (symbols.length < rows.value) return { text: textValue(symbols) }

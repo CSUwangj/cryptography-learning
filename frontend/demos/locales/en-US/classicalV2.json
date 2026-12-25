@@ -1,12 +1,18 @@
 {
   "titles": {
+    "caesar": "Caesar reels",
     "vigenere": "vigenere v2",
     "affine": "affine v2",
     "substitution": "substitution v2",
     "transposition": "transposition v2"
   },
   "summary": "Explore existing classical operations with a custom example.",
+  "editingSummary": "Edit the inputs beside the visualization. Valid edits update the result automatically.",
   "texts": {
+    "alphabet": "Base alphabet",
+    "rotation": "Signed shift",
+    "directions": "To decrypt a result, paste it into Message and choose Decrypt.",
+    "session": "Your edits stay in this Lesson until you reload or leave it. Return to the experiment to continue editing.",
     "message": "Message",
     "key": "Key",
     "a": "Multiplier",

@@ -62,7 +62,7 @@ it('previews a v2 Caesar key by keyboard and commits through the real Lesson inp
   expect(screen.getByLabelText('Signed shift')).toHaveValue('-1')
 })
 
-it('keeps Previous navigation after a pending Caesar commit and still reports a current Worker error', async () => {
+it('keeps Previous navigation after a pending Caesar commit and can retry a final-Step Worker error', async () => {
   let complete: (() => void) | undefined
   let fail: (() => void) | undefined
   class HeldWorker extends LocalWorker {
@@ -98,10 +98,20 @@ it('keeps Previous navigation after a pending Caesar commit and still reports a 
   expect(screen.getByLabelText('Signed shift')).toHaveValue('0')
   expect(screen.queryByText(/lesson.execution-cancelled/)).not.toBeInTheDocument()
 
-  fireEvent.click(screen.getByRole('button', { name: 'Next' }))
+  const next = screen.getByRole('button', { name: 'Next' })
+  fireEvent.click(next)
   await act(async () => { fail!() })
   expect(await screen.findByText(/execution.worker-error/)).toBeVisible()
-  expect(screen.getByRole('button', { name: 'Previous' })).toBeVisible()
+  expect(next).toBeDisabled()
+  expect(screen.getByRole('button', { name: 'Previous' })).toBeEnabled()
+
+  complete = undefined
+  fireEvent.click(screen.getByRole('button', { name: 'Retry execution' }))
+  await waitFor(() => expect(complete).toBeDefined())
+  await act(async () => { complete!() })
+  expect(await screen.findByText('αβδ ? (alphabet-text<custom>)')).toBeVisible()
+  expect(screen.queryByText(/execution.worker-error/)).not.toBeInTheDocument()
+  expect(next).toBeDisabled()
 })
 
 it.each([false, true])('keeps the v2 Caesar presentation for a fixed prior-Step key, aliased %s', async (aliased) => {

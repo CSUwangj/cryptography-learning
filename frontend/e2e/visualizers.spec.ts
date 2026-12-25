@@ -359,8 +359,8 @@ test.describe('Teaching SPN Visualizer (#33)', () => {
       waitForLessonDocuments(page, 'spn', 'en-US'),
       page.goto('/learning/spn'),
     ])
-    await page.getByRole('button', { name: 'Next' }).click()
     await expect(page.getByText('Trace is incomplete. Retained raw values remain visible; lineage stops at missing stages.').first()).toBeVisible()
+    await expect(page.getByRole('button', { name: 'Next', exact: true })).toBeDisabled()
   })
 
   test('leaves the Lesson usable after an execution renderer failure', async ({ page }) => {

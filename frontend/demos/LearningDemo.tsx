@@ -12,7 +12,6 @@ import { genericComparisonDocuments } from './genericComparisonLesson'
 import { dataAvalancheDocuments } from './dataAvalancheLesson'
 import { keyAvalancheLesson } from './keyAvalancheLesson'
 import { aesKeyChangeLesson } from './keyChangeLesson'
-import { caesarV2Documents } from './caesarLesson'
 import { classicalV2Documents } from './classicalV2Lessons'
 import { slidingWindowDemoDocuments } from './slidingWindowLesson'
 import { teachingSpnV2DemoDocuments } from './teachingSpnV2Lesson'
@@ -48,11 +47,11 @@ const standaloneKeyDocuments: LessonDocuments = {
 }
 
 const classicalLessons: Readonly<Record<string, LessonDocuments>> = {
-  'caesar-v2': caesarV2Documents,
-  'vigenere-v2': classicalV2Documents('vigenere'),
-  'affine-v2': classicalV2Documents('affine'),
-  'substitution-v2': classicalV2Documents('substitution'),
-  'transposition-v2': classicalV2Documents('transposition'),
+  'caesar-v2': classicalV2Documents('caesar', true),
+  'vigenere-v2': classicalV2Documents('vigenere', true),
+  'affine-v2': classicalV2Documents('affine', true),
+  'substitution-v2': classicalV2Documents('substitution', true),
+  'transposition-v2': classicalV2Documents('transposition', true),
 }
 
 const comparisonLessons: Readonly<Record<string, LessonDocuments>> = {

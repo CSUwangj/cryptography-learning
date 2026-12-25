@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test'
 import { classicalV2Documents } from '../demos/classicalV2Lessons'
 
 for (const locale of ['en-US', 'zh-CN']) {
-  test(`runs all four classical Lessons from the real demo catalog in ${locale} (#146)`, async ({ page }, testInfo) => {
+  test(`runs all four classical Lessons with same-Step editors from the demo catalog in ${locale} (#148)`, async ({ page }, testInfo) => {
     test.setTimeout(120_000)
     test.skip(!!process.env.PLAYWRIGHT_BASE_URL, 'uses the local demo document service and actual Worker')
     const zh = locale === 'zh-CN'
@@ -27,15 +27,15 @@ for (const locale of ['en-US', 'zh-CN']) {
       await expect(page).toHaveURL(new RegExp(`/learning/${example.kind}-v2$`))
       await page.reload()
       await expect(page.getByRole('heading', { name: example.title, exact: true })).toBeVisible({ timeout: 15_000 })
-      await page.getByRole('textbox', { name: zh ? '消息' : 'Message', exact: true }).fill(example.message)
-      const next = page.getByRole('button', { name: zh ? '下一步' : 'Next', exact: true })
-      await next.click()
+      const message = page.getByRole('textbox', { name: zh ? '消息' : 'Message', exact: true })
+      await message.fill(example.message)
       const outputs = page.getByRole('table', { name: zh ? '图输出' : 'Graph outputs', exact: true })
       await expect(outputs).toContainText(example.encrypted)
       const presentation = page.getByRole('region', { name: example.kind === 'transposition'
         ? (zh ? '转置网格' : 'Transposition grid')
         : (zh ? '古典密码位置映射' : 'Classical cipher position mapping'), exact: true })
       await expect(presentation).toBeVisible()
+      await expect(page.getByRole('button', { name: zh ? '下一步' : 'Next', exact: true })).toHaveCount(0)
       if (example.kind === 'vigenere') await expect(presentation.getByText(zh ? '密钥：β' : 'Key: β', { exact: true })).toBeVisible()
       if (example.kind === 'affine') await expect(page.getByLabel(zh ? '仿射公式' : 'Affine formula', { exact: true })).toContainText('a = 2, b = -1')
       if (example.kind === 'substitution') await expect(presentation.getByText('α → 😀', { exact: true })).toBeVisible()
@@ -43,8 +43,26 @@ for (const locale of ['en-US', 'zh-CN']) {
       await expect(page.locator(`[data-theme="${theme}"]`)).toBeVisible()
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true)
       await page.screenshot({ path: testInfo.outputPath(`demo-${example.kind}-${locale}-${theme}.png`), fullPage: true })
+      const alphabet = page.getByRole('textbox', { name: zh ? '基础字母表' : 'Base alphabet', exact: true })
+      if (example.kind === 'transposition') {
+        await expect(alphabet).toHaveCount(0)
+        await page.getByRole('textbox', { name: zh ? '行数' : 'Rows', exact: true }).fill('2')
+        await expect(outputs).toContainText('ACEBD')
+      } else {
+        await expect(alphabet).toHaveValue('αβγδ😀')
+        const policy = page.getByRole('combobox', { name: zh ? '策略' : 'Policy', exact: true })
+        await policy.selectOption('strict')
+        await expect(message).toHaveAccessibleDescription(zh
+          ? '严格字母表策略拒绝未映射字符。'
+          : 'Strict alphabet policy rejects symbols outside the mapping.')
+        const previous = page.getByText(zh ? '当前显示的是先前有效输入的结果。' : 'Showing the result from previous valid inputs.', { exact: true })
+        await expect(previous).toBeVisible()
+        await policy.selectOption('preserve')
+        await expect(previous).toHaveCount(0)
+      }
       if (example.kind !== 'affine') {
-        await next.click()
+        await message.fill(example.kind === 'transposition' ? 'ACEBD' : example.encrypted)
+        await page.getByRole('combobox', { name: zh ? '方向' : 'Direction', exact: true }).selectOption('decrypt')
         await expect(outputs).toContainText(example.message)
         await expect(presentation).toBeVisible()
       }

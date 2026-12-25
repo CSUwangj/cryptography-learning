@@ -1,12 +1,18 @@
 {
   "titles": {
+    "caesar": "凯撒滚筒",
     "vigenere": "维吉尼亚密码 v2",
     "affine": "仿射密码 v2",
     "substitution": "替换密码 v2",
     "transposition": "列置换密码 v2"
   },
   "summary": "通过自定义示例探索现有古典密码运算。",
+  "editingSummary": "可以在图旁编辑输入。输入有效时，结果会自动更新。",
   "texts": {
+    "alphabet": "基础字母表",
+    "rotation": "有符号位移",
+    "directions": "要解密某个结果，请将它粘贴到「消息」中，再选择「解密」。",
+    "session": "修改会保留到刷新页面或离开本课为止。返回实验即可继续编辑。",
     "message": "消息",
     "key": "密钥",
     "a": "乘数",

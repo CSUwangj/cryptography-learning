@@ -57,6 +57,8 @@
     "backToCatalog": "Back to Lessons",
     "previous": "Previous",
     "next": "Next",
+    "runComparison": "Run comparison",
+    "retryExecution": "Retry execution",
     "outputs": "Graph outputs",
     "output": "Output",
     "value": "Value",
@@ -199,6 +201,9 @@
       "unknown-operation": "The requested operation is not registered.",
       "unknown-output-port": "A graph output references an unknown port."
     },
+    "codePointInputHint": "Type \\r for a carriage return and \\\\ for a backslash. Press Enter for a line feed. Paste inserts the exact clipboard text.",
+    "codePointInputHelp": "Text input help",
+    "previousResult": "Showing the result from previous valid inputs.",
     "diagnosticLocation": "at {{file}}:{{line}}:{{column}}"
   },
   "learningNavigation": {
