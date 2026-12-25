@@ -1,11 +1,16 @@
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
-import { writeFile } from 'node:fs/promises'
+import { readFile, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { expect, test, type Page } from '@playwright/test'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const fixtureScript = path.join(here, 'fixtures', 'browser_terminal_fixture.py')
+const retainedSample = 'RETAINED-LINE-ONE\n保留行二 — café π'
+const downloadLabel = 'Export current session'
+const downloadScope = 'This saves a plain-text file with only the text currently retained in this terminal. Earlier text that was evicted or discarded is not included. Save before the terminal is replaced, the page is refreshed, or you leave or switch Labs.'
+const chineseDownloadLabel = '导出当前会话'
+const chineseDownloadScope = '此操作会保存一个纯文本文件，其中仅包含此终端当前保留的文本。之前已移出或丢弃的文本不会包含在内。请在终端被替换、刷新页面或离开或切换实验之前保存。'
 
 async function startFixture(args: string[] = []): Promise<{
   url: string
@@ -47,15 +52,97 @@ async function startFixture(args: string[] = []): Promise<{
   }
 }
 
-async function openHarness(page: Page, wsUrl: string, options: { localEcho?: boolean } = {}) {
+async function openHarness(page: Page, wsUrl: string, options: { localEcho?: boolean, lang?: string } = {}) {
   const params = new URLSearchParams({ url: wsUrl })
   if (options.localEcho) {
     params.set('localEcho', '1')
+  }
+  if (options.lang) {
+    params.set('lang', options.lang)
   }
   await page.goto(`/terminal-harness.html?${params}`)
   await page.waitForFunction(() => {
     const probe = window.__terminalHarness
     return Boolean(probe && probe.inbound.some((frame) => frame.includes('BROWSER-CHALLENGE ready')))
+  })
+}
+
+async function waitForRetainedSample(page: Page) {
+  await page.waitForFunction(
+    (sample) => window.__terminalHarness?.getVisibleText().includes(sample),
+    '保留行二 — café π',
+  )
+}
+
+async function downloadRetainedText(page: Page, label = downloadLabel) {
+  const [download] = await Promise.all([
+    page.waitForEvent('download'),
+    page.getByRole('button', { name: label }).click(),
+  ])
+  const filePath = await download.path()
+  if (!filePath) {
+    throw new Error('download path unavailable')
+  }
+  return {
+    filename: download.suggestedFilename(),
+    text: await readFile(filePath, 'utf8'),
+  }
+}
+
+function contrastRatio(foreground: string, background: string): number {
+  const luminance = (color: string): number => {
+    const channels = (color.match(/\d+/g) ?? []).slice(0, 3).map(Number)
+    const [red, green, blue] = channels.map((value) => {
+      const channel = value / 255
+      return channel <= 0.03928 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4
+    })
+    return 0.2126 * red + 0.7152 * green + 0.0722 * blue
+  }
+  const lighter = Math.max(luminance(foreground), luminance(background))
+  const darker = Math.min(luminance(foreground), luminance(background))
+  return (lighter + 0.05) / (darker + 0.05)
+}
+
+async function mockPracticeTerminalGraphQL(page: Page, wsUrl: string) {
+  const endpoint = new URL(wsUrl)
+  const host = endpoint.hostname
+  const port = Number(endpoint.port)
+  await page.route('**/query', (route) => {
+    const body = route.request().postData() ?? ''
+    if (body.includes('completionBoard')) {
+      return route.fulfill({ json: { data: { completionBoard: { courseRunId: 'spring-2026', students: [] } } } })
+    }
+    if (body.includes('lab(')) {
+      return route.fulfill({ json: { data: { lab: {
+        __typename: 'LabInstance',
+        lang: 'en-US',
+        name: 'Affine Cipher',
+        content: 'Terminal download Lab description.',
+        wsEndpoints: [{ __typename: 'Endpoint', host, port }],
+        tcpEndpoints: [],
+      } } } })
+    }
+    return route.fulfill({ json: { data: { practice: {
+      __typename: 'Practice',
+      labCategories: [{
+        __typename: 'LabCategory',
+        id: 'classical',
+        name: [
+          { __typename: 'Translation', lang: 'en-US', text: 'Classical Cryptography' },
+          { __typename: 'Translation', lang: 'zh-CN', text: '古典密码学' },
+        ],
+        labs: [{
+          __typename: 'Lab',
+          id: 'affine',
+          resources: [
+            { __typename: 'ResourceWithTranslation', lang: 'en-US', name: 'Affine Cipher' },
+            { __typename: 'ResourceWithTranslation', lang: 'zh-CN', name: '仿射密码' },
+          ],
+          wsEndpoints: [{ __typename: 'Endpoint', host, port }],
+          tcpEndpoints: [],
+        }],
+      }],
+    } } } })
   })
 }
 
@@ -442,6 +529,325 @@ test.describe('Terminal browser acceptance (#17)', () => {
       expect(state.outbound.join('').split('strict-once').length - 1).toBe(1)
       await page.evaluate(() => window.__terminalHarnessRoot?.unmount())
       await page.waitForFunction(() => (window.__terminalHarness?.socketCounts.closed ?? 0) >= 1)
+    } finally {
+      await fixture.stop()
+    }
+  })
+
+  test('downloads connected retained multiline and non-ASCII text without export traffic', async ({ page }) => {
+    const fixture = await startFixture(['--retained-sample'])
+    try {
+      const requests: string[] = []
+      page.on('request', (request) => {
+        if (/^https?:/i.test(request.url())) {
+          requests.push(request.url())
+        }
+      })
+      await openHarness(page, fixture.url)
+      await waitForRetainedSample(page)
+      await page.evaluate(() => {
+        const probe = window as typeof window & { __exportFetch?: number, __exportXhr?: number }
+        probe.__exportFetch = 0
+        probe.__exportXhr = 0
+        const originalFetch = window.fetch.bind(window)
+        window.fetch = ((...args: Parameters<typeof fetch>) => {
+          probe.__exportFetch = (probe.__exportFetch ?? 0) + 1
+          return originalFetch(...args)
+        }) as typeof fetch
+        const originalOpen = XMLHttpRequest.prototype.open
+        XMLHttpRequest.prototype.open = function (...args) {
+          probe.__exportXhr = (probe.__exportXhr ?? 0) + 1
+          return originalOpen.apply(this, args)
+        }
+      })
+      const before = await getHarness(page)
+      const requestMark = requests.length
+      const download = await downloadRetainedText(page)
+      await page.waitForTimeout(100)
+      const after = await getHarness(page)
+      const counts = await page.evaluate(() => {
+        const probe = window as typeof window & { __exportFetch?: number, __exportXhr?: number }
+        return { fetch: probe.__exportFetch, xhr: probe.__exportXhr }
+      })
+
+      expect(download.filename).toBe('terminal.txt')
+      expect(download.text).toBe(before.visible)
+      expect(download.text).toContain('BROWSER-CHALLENGE ready')
+      expect(download.text).toContain(retainedSample)
+      expect(after.outbound).toEqual(before.outbound)
+      expect(after.inbound).toEqual(before.inbound)
+      expect(after.socketCounts).toEqual(before.socketCounts)
+      expect(requests.slice(requestMark)).toEqual([])
+      expect(counts).toEqual({ fetch: 0, xhr: 0 })
+    } finally {
+      await fixture.stop()
+    }
+  })
+
+  test('downloads after disconnect and exits immediately without retrying', async ({ page }) => {
+    const fixture = await startFixture(['--retained-sample', '--disconnect-on-input'])
+    try {
+      await openHarness(page, fixture.url)
+      await waitForRetainedSample(page)
+      await page.locator('.xterm').click()
+      await page.keyboard.insertText('disconnect-marker')
+      await expect(page.getByRole('status')).toContainText('Disconnected from Challenge')
+      await page.waitForFunction(() =>
+        window.__terminalHarness?.getVisibleText().includes('disconnect-marker'),
+      )
+      const before = await getHarness(page)
+      expect(before.socketCounts.opened).toBe(1)
+      const download = await downloadRetainedText(page)
+      expect(download.text).toBe(before.visible)
+      expect(download.text).toContain('disconnect-marker')
+      expect(download.text).toContain(retainedSample)
+      await expect(page.getByRole('button', { name: 'Retry' })).toBeVisible()
+      await expect(page.getByRole('button', { name: 'Exit' })).toBeVisible()
+
+      await page.getByRole('button', { name: 'Exit' }).click()
+      await expect(page.getByRole('button', { name: downloadLabel })).toHaveCount(0)
+      await expect(page.locator('#terminal')).toHaveCount(0)
+      expect(await page.evaluate(() => window.__terminalHarness?.socketCounts.opened)).toBe(1)
+      expect(await page.evaluate(() => window.__terminalHarness?.getVisibleText())).not.toContain('disconnect-marker')
+    } finally {
+      await fixture.stop()
+    }
+  })
+
+  test('retries after disconnect without exiting and downloads only the fresh buffer', async ({ page }) => {
+    const fixture = await startFixture(['--retained-sample', '--disconnect-on-input'])
+    try {
+      await openHarness(page, fixture.url)
+      await waitForRetainedSample(page)
+      await page.locator('.xterm').click()
+      await page.keyboard.insertText('old-retry-marker')
+      await expect(page.getByRole('status')).toContainText('Disconnected from Challenge')
+      await page.waitForFunction(() =>
+        window.__terminalHarness?.getVisibleText().includes('old-retry-marker'),
+      )
+      await page.getByRole('button', { name: 'Retry' }).click()
+      await page.waitForFunction(() => {
+        const probe = window.__terminalHarness
+        if (!probe || probe.socketCounts.opened !== 2) {
+          return false
+        }
+        const visible = probe.getVisibleText()
+        return visible.includes('保留行二 — café π') && !visible.includes('old-retry-marker')
+      })
+      const afterRetry = await getHarness(page)
+      expect(afterRetry.socketCounts.closed).toBeGreaterThanOrEqual(1)
+      expect(afterRetry.visible).toContain(retainedSample)
+      expect(afterRetry.visible).not.toContain('old-retry-marker')
+      const download = await downloadRetainedText(page)
+      expect(download.text).toBe(afterRetry.visible)
+      expect(download.text).not.toContain('old-retry-marker')
+    } finally {
+      await fixture.stop()
+    }
+  })
+
+  test('switching endpoints replaces the buffer and excludes old text from downloads', async ({ page }) => {
+    const first = await startFixture(['--retained-sample'])
+    const second = await startFixture()
+    try {
+      await openHarness(page, first.url)
+      await waitForRetainedSample(page)
+      await page.evaluate((url) => window.__terminalHarness?.switchEndpoint(url), second.url)
+      await page.waitForFunction(() => (window.__terminalHarness?.socketCounts.opened ?? 0) === 2)
+      await page.waitForFunction(() => {
+        const probe = window.__terminalHarness
+        if (!probe) {
+          return false
+        }
+        const visible = probe.getVisibleText()
+        return visible.includes('BROWSER-CHALLENGE ready') && !visible.includes('RETAINED-LINE-ONE')
+      })
+      const after = await getHarness(page)
+      expect(after.socketCounts.closed).toBeGreaterThanOrEqual(1)
+      expect(after.visible).not.toContain('保留行二 — café π')
+      const download = await downloadRetainedText(page)
+      expect(download.text).toBe(after.visible)
+      expect(download.text).toContain('BROWSER-CHALLENGE ready')
+      expect(download.text).not.toContain('RETAINED-LINE-ONE')
+      expect(download.text).not.toContain('保留行二 — café π')
+    } finally {
+      await first.stop()
+      await second.stop()
+    }
+  })
+
+  test('localizes action and scope and saves readable text in both locales', async ({ page }) => {
+    const fixture = await startFixture(['--retained-sample'])
+    try {
+      for (const [language, label, scope] of [
+        ['en-US', downloadLabel, downloadScope],
+        ['zh-CN', chineseDownloadLabel, chineseDownloadScope],
+      ] as const) {
+        await openHarness(page, fixture.url, { lang: language })
+        await waitForRetainedSample(page)
+        const button = page.getByRole('button', { name: label })
+        await expect(button).toBeVisible()
+        await expect(button).toHaveAccessibleDescription(scope)
+        await expect(page.getByText(scope)).toBeVisible()
+        const state = await getHarness(page)
+
+        await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur())
+        let focused = false
+        for (let index = 0; index < 5; index += 1) {
+          await page.keyboard.press('Tab')
+          if (await button.evaluate((element) => element === document.activeElement)) {
+            focused = true
+            break
+          }
+        }
+        expect(focused).toBe(true)
+        const [download] = await Promise.all([
+          page.waitForEvent('download'),
+          page.keyboard.press('Enter'),
+        ])
+        expect(download.suggestedFilename()).toBe('terminal.txt')
+        const filePath = await download.path()
+        if (!filePath) {
+          throw new Error('download path unavailable')
+        }
+        const text = await readFile(filePath, 'utf8')
+        expect(text).toBe(state.visible)
+        expect(text).toContain(retainedSample)
+      }
+    } finally {
+      await fixture.stop()
+    }
+  })
+
+  test('unmount removes download access and reopening starts without old text', async ({ page }) => {
+    const fixture = await startFixture(['--retained-sample'])
+    try {
+      await openHarness(page, fixture.url)
+      await waitForRetainedSample(page)
+      await page.locator('.xterm').click()
+      await page.keyboard.insertText('stale-typed-marker')
+      await page.waitForFunction(() =>
+        window.__terminalHarness?.getVisibleText().includes('stale-typed-marker'),
+      )
+      expect(await page.evaluate(() => window.__terminalHarness?.getVisibleText())).toContain('stale-typed-marker')
+
+      await page.evaluate(() => window.__terminalHarnessRoot?.unmount())
+      await page.waitForFunction(() => (window.__terminalHarness?.socketCounts.closed ?? 0) >= 1)
+      await expect(page.getByRole('button', { name: downloadLabel })).toHaveCount(0)
+      await expect(page.locator('.xterm')).toHaveCount(0)
+      expect(await page.evaluate(() => window.__terminalHarness?.getVisibleText())).not.toContain('stale-typed-marker')
+
+      await openHarness(page, fixture.url)
+      await waitForRetainedSample(page)
+      const fresh = await getHarness(page)
+      expect(fresh.visible).not.toContain('stale-typed-marker')
+      const download = await downloadRetainedText(page)
+      expect(download.text).toBe(fresh.visible)
+      expect(download.text).not.toContain('stale-typed-marker')
+      expect(download.text).toContain(retainedSample)
+    } finally {
+      await fixture.stop()
+    }
+  })
+
+  test('contains download action and scope copy at narrow widths', async ({ page }) => {
+    const fixture = await startFixture()
+    try {
+      for (const viewport of [
+        { width: 320, height: 844 },
+        { width: 390, height: 844 },
+        { width: 1280, height: 900 },
+      ]) {
+        await page.setViewportSize(viewport)
+        await openHarness(page, fixture.url)
+        await expect(page.getByRole('button', { name: downloadLabel })).toBeVisible()
+        await expect(page.getByText(downloadScope)).toBeVisible()
+        const geometry = await page.evaluate(() => {
+          const button = [...document.querySelectorAll('button')].find(
+            (candidate) => candidate.textContent === 'Export current session',
+          )
+          const scope = [...document.querySelectorAll('p')].find(
+            (candidate) => candidate.textContent?.startsWith('This saves a plain-text file'),
+          )
+          if (!button || !scope) {
+            throw new Error('download controls missing')
+          }
+          const buttonRect = button.getBoundingClientRect()
+          const scopeRect = scope.getBoundingClientRect()
+          return {
+            buttonLeft: buttonRect.left,
+            buttonRight: buttonRect.right,
+            scopeLeft: scopeRect.left,
+            scopeRight: scopeRect.right,
+            documentWidth: document.documentElement.scrollWidth,
+          }
+        })
+        expect(geometry.buttonLeft).toBeGreaterThanOrEqual(0)
+        expect(geometry.buttonRight).toBeLessThanOrEqual(viewport.width)
+        expect(geometry.scopeLeft).toBeGreaterThanOrEqual(0)
+        expect(geometry.scopeRight).toBeLessThanOrEqual(viewport.width)
+        expect(geometry.documentWidth).toBeLessThanOrEqual(viewport.width)
+      }
+    } finally {
+      await fixture.stop()
+    }
+  })
+
+  test('contains Practice terminal download controls and inherits light/dark theme colors', async ({ page }) => {
+    const fixture = await startFixture(['--retained-sample'])
+    try {
+      await mockPracticeTerminalGraphQL(page, fixture.url)
+      await page.setViewportSize({ width: 320, height: 844 })
+      for (const theme of ['light', 'dark'] as const) {
+        await page.addInitScript((value) => localStorage.setItem('cryptography-learning-theme', value), theme)
+        await page.goto('/practice/classical/affine')
+        await expect(page.locator('body')).toHaveClass(theme === 'dark' ? /bp6-dark/ : /^(?!.*bp6-dark)/)
+        await page.getByRole('button', { name: 'Web Endpoint 0' }).click()
+        const card = page.locator('[data-terminal-card]')
+        await expect(card.getByRole('button', { name: downloadLabel })).toBeVisible()
+        await expect(card.getByText(downloadScope)).toBeVisible()
+        const geometry = await card.evaluate((element) => {
+          const card = element as HTMLElement
+          const button = [...card.querySelectorAll('button')].find(
+            (candidate) => candidate.textContent === 'Export current session',
+          )
+          const scope = [...card.querySelectorAll('p')].find(
+            (candidate) => candidate.textContent?.startsWith('This saves a plain-text file'),
+          )
+          if (!button || !scope) {
+            throw new Error('Practice terminal download controls missing')
+          }
+          const cardRect = card.getBoundingClientRect()
+          const buttonRect = button.getBoundingClientRect()
+          const scopeRect = scope.getBoundingClientRect()
+          return {
+            cardLeft: cardRect.left,
+            cardRight: cardRect.right,
+            buttonLeft: buttonRect.left,
+            buttonRight: buttonRect.right,
+            scopeLeft: scopeRect.left,
+            scopeRight: scopeRect.right,
+            buttonColor: getComputedStyle(button).color,
+            scopeColor: getComputedStyle(scope).color,
+            cardColor: getComputedStyle(card).color,
+            cardBackground: getComputedStyle(card).backgroundColor,
+            documentWidth: document.documentElement.scrollWidth,
+          }
+        })
+        expect(geometry.cardLeft).toBeGreaterThanOrEqual(0)
+        expect(geometry.cardRight).toBeLessThanOrEqual(320)
+        expect(geometry.buttonLeft).toBeGreaterThanOrEqual(geometry.cardLeft)
+        expect(geometry.buttonRight).toBeLessThanOrEqual(geometry.cardRight)
+        expect(geometry.scopeLeft).toBeGreaterThanOrEqual(geometry.cardLeft)
+        expect(geometry.scopeRight).toBeLessThanOrEqual(geometry.cardRight)
+        expect(geometry.documentWidth).toBeLessThanOrEqual(320)
+        expect(geometry.buttonColor).toBe(geometry.cardColor)
+        expect(geometry.scopeColor).toBe(geometry.cardColor)
+        expect(geometry.cardColor).toBe(theme === 'dark' ? 'rgb(246, 247, 249)' : 'rgb(24, 32, 38)')
+        expect(geometry.cardBackground).toBe(theme === 'dark' ? 'rgb(41, 55, 66)' : 'rgb(255, 255, 255)')
+        expect(contrastRatio(geometry.buttonColor, geometry.cardBackground)).toBeGreaterThanOrEqual(4.5)
+        expect(contrastRatio(geometry.scopeColor, geometry.cardBackground)).toBeGreaterThanOrEqual(4.5)
+      }
     } finally {
       await fixture.stop()
     }

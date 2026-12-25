@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Terminal as XTerm } from '@xterm/xterm'
 import { FitAddon } from '@xterm/addon-fit'
@@ -18,6 +18,43 @@ const TerminalRoot = styled.div`
     min-width: 0;
     width: 100%;
   }
+`
+
+const TerminalActions = styled.div`
+  align-items: flex-start;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-bottom: 8px;
+  max-width: 100%;
+  min-width: 0;
+  width: 100%;
+`
+
+const TerminalDownloadButton = styled.button`
+  background: transparent;
+  border: 1px solid currentColor;
+  border-radius: 3px;
+  color: inherit;
+  cursor: pointer;
+  font: inherit;
+  max-width: 100%;
+  padding: 4px 10px;
+  text-align: left;
+  white-space: normal;
+
+  &:focus-visible {
+    outline: 2px solid currentColor;
+    outline-offset: 2px;
+  }
+`
+
+const TerminalScope = styled.p`
+  margin: 0;
+  max-width: 100%;
+  min-width: 0;
+  overflow-wrap: anywhere;
 `
 
 export type TerminalProps = {
@@ -113,7 +150,9 @@ export const Terminal: React.FC<TerminalViewProps> = ({
   const { t } = useTranslation('translations', { keyPrefix: 'terminal' })
   const [reconnectNonce, setReconnectNonce] = useState(0)
   const [status, setStatus] = useState<ConnectionStatus>('connecting')
+  const scopeId = useId()
   const containerRef = useRef<HTMLDivElement>(null)
+  const readRetainedTextRef = useRef<(() => string) | null>(null)
   const onPtyResizeRef = useRef(onPtyResize)
   onPtyResizeRef.current = onPtyResize
   const onSessionRef = useRef(onSession)
@@ -127,6 +166,24 @@ export const Terminal: React.FC<TerminalViewProps> = ({
   const retry = useCallback(() => {
     setStatus('connecting')
     setReconnectNonce((value) => value + 1)
+  }, [])
+
+  const downloadRetainedText = useCallback(() => {
+    const readRetainedText = readRetainedTextRef.current
+    if (!readRetainedText || typeof URL.createObjectURL !== 'function') {
+      return
+    }
+    const blob = new Blob([readRetainedText()], { type: 'text/plain;charset=utf-8' })
+    const objectUrl = URL.createObjectURL(blob)
+    const link = document.createElement('a')
+    link.href = objectUrl
+    link.download = 'terminal.txt'
+    document.body.appendChild(link)
+    link.click()
+    link.remove()
+    if (typeof URL.revokeObjectURL === 'function') {
+      URL.revokeObjectURL(objectUrl)
+    }
   }, [])
 
   useEffect(() => {
@@ -146,15 +203,21 @@ export const Terminal: React.FC<TerminalViewProps> = ({
     const fitAddon = new FitAddon()
     xterm.loadAddon(fitAddon)
     xterm.open(container)
+    let active = true
+    const readRetainedText = () => {
+      if (!active) {
+        return ''
+      }
+      const buffer = xterm.buffer.active
+      const lines: string[] = []
+      for (let i = 0; i < buffer.length; i += 1) {
+        lines.push(buffer.getLine(i)?.translateToString(true) ?? '')
+      }
+      return lines.join('\n').trimEnd()
+    }
+    readRetainedTextRef.current = readRetainedText
     onSessionRef.current?.({
-      getVisibleText: () => {
-        const buffer = xterm.buffer.active
-        const lines: string[] = []
-        for (let i = 0; i < buffer.length; i += 1) {
-          lines.push(buffer.getLine(i)?.translateToString(true) ?? '')
-        }
-        return lines.join('\n').trimEnd()
-      },
+      getVisibleText: readRetainedText,
     })
 
     xterm.attachCustomKeyEventHandler((event) => {
@@ -238,6 +301,7 @@ export const Terminal: React.FC<TerminalViewProps> = ({
 
     return () => {
       disposed = true
+      active = false
       if (fitFrame !== 0) {
         cancelAnimationFrame(fitFrame)
       }
@@ -256,11 +320,24 @@ export const Terminal: React.FC<TerminalViewProps> = ({
       socket.onerror = null
       socket.onmessage = null
       xterm.dispose()
+      if (readRetainedTextRef.current === readRetainedText) {
+        readRetainedTextRef.current = null
+      }
     }
   }, [wsUrl, reconnectNonce, localEcho])
 
   return (
     <TerminalRoot>
+      <TerminalActions>
+        <TerminalDownloadButton
+          type="button"
+          onClick={downloadRetainedText}
+          aria-describedby={scopeId}
+        >
+          {t('download')}
+        </TerminalDownloadButton>
+        <TerminalScope id={scopeId}>{t('downloadScope')}</TerminalScope>
+      </TerminalActions>
       <div ref={containerRef} data-terminal-container id={id ?? 'terminal'} />
       {status === 'closed' ? (
         <div role="status" aria-live="polite">

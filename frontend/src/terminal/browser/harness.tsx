@@ -1,7 +1,7 @@
 import React, { useState } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { Terminal } from '../Terminal'
-import '../../app/i18n'
+import i18n from '../../app/i18n'
 
 declare global {
   interface Window {
@@ -20,8 +20,12 @@ declare global {
 const params = new URLSearchParams(window.location.search)
 const url = params.get('url')
 const localEcho = params.has('localEcho')
+const language = params.get('lang')
 if (!url) {
   throw new Error('terminal harness requires ?url=ws://...')
+}
+if (language) {
+  void i18n.changeLanguage(language)
 }
 
 const outbound: string[] = []
@@ -63,25 +67,29 @@ window.WebSocket = RecordingWebSocket as unknown as typeof WebSocket
 
 const Harness: React.FC = () => {
   const [endpoint, setEndpoint] = useState(url)
+  const [exited, setExited] = useState(false)
   return (
     <div style={{ width: '100%', height: 400 }}>
-      <Terminal
-        url={endpoint}
-        localEcho={localEcho}
-        onSession={(session) => {
-          window.__terminalHarness = {
-            getVisibleText: session.getVisibleText,
-            outbound,
-            inbound,
-            resizeEvents,
-            switchEndpoint: setEndpoint,
-            socketCounts,
-          }
-        }}
-        onPtyResize={(dimensions) => {
-          resizeEvents.push(dimensions)
-        }}
-      />
+      {exited ? null : (
+        <Terminal
+          url={endpoint}
+          localEcho={localEcho}
+          onExit={() => setExited(true)}
+          onSession={(session) => {
+            window.__terminalHarness = {
+              getVisibleText: session.getVisibleText,
+              outbound,
+              inbound,
+              resizeEvents,
+              switchEndpoint: setEndpoint,
+              socketCounts,
+            }
+          }}
+          onPtyResize={(dimensions) => {
+            resizeEvents.push(dimensions)
+          }}
+        />
+      )}
     </div>
   )
 }

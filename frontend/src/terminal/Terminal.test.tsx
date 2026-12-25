@@ -19,6 +19,12 @@ const {
   MockFitAddon,
   MockAttachAddon,
 } = vi.hoisted(() => {
+  type MockTerminalBuffer = {
+    active: {
+      readonly length: number
+      getLine: (index: number) => { translateToString: (trimRight?: boolean) => string } | undefined
+    }
+  }
   const customKeyHandlers: Array<(event: KeyboardEvent) => boolean> = []
   const dataHandlers: Array<(data: string) => void> = []
   const dataSubscriptions: Array<{ dispose: ReturnType<typeof vi.fn> }> = []
@@ -26,6 +32,9 @@ const {
     options: { disableStdin: boolean }
     cols: number
     rows: number
+    buffer: MockTerminalBuffer
+    bufferLines: { lines: string[] }
+    setBuffer: (lines: string[]) => void
     write: ReturnType<typeof vi.fn>
     writeln: ReturnType<typeof vi.fn>
     open: ReturnType<typeof vi.fn>
@@ -44,6 +53,11 @@ const {
     options = { disableStdin: false }
     cols = 80
     rows = 24
+    bufferLines = { lines: [] as string[] }
+    buffer: MockTerminalBuffer
+    setBuffer = (lines: string[]) => {
+      this.bufferLines.lines = [...lines]
+    }
     write = vi.fn()
     writeln = vi.fn()
     open = vi.fn()
@@ -63,6 +77,24 @@ const {
     onResize = vi.fn(() => ({ dispose: vi.fn() }))
 
     constructor() {
+      const bufferLines = this.bufferLines
+      this.buffer = {
+        active: {
+          get length() {
+            return bufferLines.lines.length
+          },
+          getLine: (index: number) => {
+            const line = bufferLines.lines[index]
+            if (line === undefined) {
+              return undefined
+            }
+            return {
+              translateToString: (trimRight = false) =>
+                trimRight ? line.replace(/\s+$/u, '') : line,
+            }
+          },
+        },
+      }
       terminalInstances.push(this)
     }
   }
@@ -122,6 +154,7 @@ class MockWebSocket {
 
   readyState = MockWebSocket.CONNECTING
   binaryType = 'blob'
+  send = vi.fn()
   onopen: Handler = null
   onclose: Handler = null
   onerror: Handler = null
@@ -162,6 +195,33 @@ class MockResizeObserver {
 const packageJson = JSON.parse(
   readFileSync(join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'package.json'), 'utf8'),
 ) as { dependencies: Record<string, string> }
+
+const readBlobText = (blob: Blob): Promise<string> => {
+  const { promise, resolve, reject } = Promise.withResolvers<string>()
+  const reader = new FileReader()
+  reader.onload = () => resolve(String(reader.result))
+  reader.onerror = () => reject(reader.error)
+  reader.readAsText(blob)
+  return promise
+}
+
+const captureDownloads = (): Array<{ blob: Blob, filename: string }> => {
+  const downloads: Array<{ blob: Blob, filename: string }> = []
+  let pending: Blob | undefined
+  vi.spyOn(URL, 'createObjectURL').mockImplementation((value) => {
+    pending = value as Blob
+    return `blob:terminal-${downloads.length}`
+  })
+  vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => undefined)
+  vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) {
+    if (!pending) {
+      throw new Error('download click missing Blob')
+    }
+    downloads.push({ blob: pending, filename: this.download })
+    pending = undefined
+  })
+  return downloads
+}
 
 import { Terminal } from './Terminal'
 import i18n from '../app/i18n'
@@ -376,5 +436,183 @@ describe('Terminal module (#17)', () => {
     await screen.findByRole('button', { name: /exit/i })
     await user.click(screen.getByRole('button', { name: /exit/i }))
     expect(onExit).toHaveBeenCalledTimes(1)
+  })
+
+  it('downloads retained multiline and non-ASCII text as a plain .txt file without upload or storage', async () => {
+    const user = userEvent.setup()
+    const fetchSpy = vi.fn()
+    vi.stubGlobal('fetch', fetchSpy)
+    const xhrOpen = vi.spyOn(XMLHttpRequest.prototype, 'open')
+    const xhrSend = vi.spyOn(XMLHttpRequest.prototype, 'send')
+    const setItem = vi.spyOn(Storage.prototype, 'setItem')
+    const indexedDBOpen = vi.fn()
+    vi.stubGlobal('indexedDB', { open: indexedDBOpen })
+    const downloads = captureDownloads()
+
+    render(<Terminal host="127.0.0.1" port={19020} />)
+    await waitFor(() => expect(MockWebSocket.instances).toHaveLength(1))
+    act(() => {
+      MockWebSocket.instances[0].open()
+    })
+    terminalInstances[0].setBuffer(['first line', '第二行 café π', '', ''])
+
+    const download = await screen.findByRole('button', { name: 'Export current session' })
+    await user.click(download)
+
+    expect(downloads).toHaveLength(1)
+    expect(downloads[0].filename).toBe('terminal.txt')
+    expect(downloads[0].blob.type).toBe('text/plain;charset=utf-8')
+    expect(await readBlobText(downloads[0].blob)).toBe('first line\n第二行 café π')
+    expect(MockWebSocket.instances[0].send).not.toHaveBeenCalled()
+    expect(MockWebSocket.instances).toHaveLength(1)
+    expect(fetchSpy).not.toHaveBeenCalled()
+    expect(xhrOpen).not.toHaveBeenCalled()
+    expect(xhrSend).not.toHaveBeenCalled()
+    expect(setItem).not.toHaveBeenCalled()
+    expect(indexedDBOpen).not.toHaveBeenCalled()
+    expect(terminalInstances[0].dispose).not.toHaveBeenCalled()
+    expect(MockWebSocket.instances[0].close).not.toHaveBeenCalled()
+  })
+
+  it('keeps download available after disconnect and allows Retry or Exit independently', async () => {
+    const user = userEvent.setup()
+    const downloads = captureDownloads()
+
+    const onExit = vi.fn()
+    const first = render(<Terminal host="127.0.0.1" port={19020} onExit={onExit} />)
+    await waitFor(() => expect(MockWebSocket.instances).toHaveLength(1))
+    act(() => {
+      MockWebSocket.instances[0].open()
+    })
+    terminalInstances[0].setBuffer(['retained after disconnect'])
+    act(() => {
+      MockWebSocket.instances[0].disconnect()
+    })
+
+    await screen.findByRole('status')
+    const download = await screen.findByRole('button', { name: 'Export current session' })
+    await user.click(download)
+    expect(await readBlobText(downloads[0].blob)).toBe('retained after disconnect')
+
+    expect(MockWebSocket.instances).toHaveLength(1)
+    await user.click(screen.getByRole('button', { name: 'Exit' }))
+    expect(onExit).toHaveBeenCalledTimes(1)
+    expect(MockWebSocket.instances).toHaveLength(1)
+    first.unmount()
+
+    const secondExit = vi.fn()
+    const second = render(<Terminal host="127.0.0.1" port={19021} onExit={secondExit} />)
+    await waitFor(() => expect(MockWebSocket.instances).toHaveLength(2))
+    act(() => {
+      MockWebSocket.instances[1].open()
+    })
+    terminalInstances[1].setBuffer(['old retry buffer'])
+    act(() => {
+      MockWebSocket.instances[1].disconnect()
+    })
+    await screen.findByRole('status')
+    expect(screen.getByRole('button', { name: 'Export current session' })).toBeVisible()
+    await user.click(screen.getByRole('button', { name: 'Retry' }))
+    await waitFor(() => expect(MockWebSocket.instances).toHaveLength(3))
+    expect(secondExit).not.toHaveBeenCalled()
+    expect(terminalInstances[1].dispose).toHaveBeenCalled()
+    expect(terminalInstances).toHaveLength(3)
+
+    terminalInstances[2].setBuffer(['fresh connection text'])
+    await user.click(screen.getByRole('button', { name: 'Export current session' }))
+    expect(await readBlobText(downloads[1].blob)).toBe('fresh connection text')
+    second.unmount()
+  })
+
+  it('ends access to replaced, unmounted and reopened terminal buffers without persistence', async () => {
+    const user = userEvent.setup()
+    const downloads = captureDownloads()
+    const setItem = vi.spyOn(Storage.prototype, 'setItem')
+    const sessions: Array<{ getVisibleText: () => string }> = []
+    const { rerender, unmount } = render(
+      <Terminal host="127.0.0.1" port={19020} onSession={(session) => sessions.push(session)} />,
+    )
+    await waitFor(() => expect(MockWebSocket.instances).toHaveLength(1))
+    act(() => {
+      MockWebSocket.instances[0].open()
+    })
+    terminalInstances[0].setBuffer(['old endpoint text', '旧终端文本'])
+    const oldSession = sessions[sessions.length - 1]
+    expect(oldSession.getVisibleText()).toBe('old endpoint text\n旧终端文本')
+
+    rerender(
+      <Terminal host="127.0.0.1" port={19021} onSession={(session) => sessions.push(session)} />,
+    )
+    await waitFor(() => expect(MockWebSocket.instances).toHaveLength(2))
+    const endpointSession = sessions[sessions.length - 1]
+    expect(endpointSession).not.toBe(oldSession)
+    expect(endpointSession.getVisibleText()).toBe('')
+    expect(oldSession.getVisibleText()).toBe('')
+    terminalInstances[1].setBuffer(['new endpoint text'])
+    await user.click(screen.getByRole('button', { name: 'Export current session' }))
+    expect(await readBlobText(downloads[0].blob)).toBe('new endpoint text')
+    expect(terminalInstances[0].dispose).toHaveBeenCalled()
+
+    unmount()
+    expect(oldSession.getVisibleText()).toBe('')
+    expect(endpointSession.getVisibleText()).toBe('')
+    expect(screen.queryByRole('button', { name: 'Export current session' })).toBeNull()
+
+    const freshSessions: Array<{ getVisibleText: () => string }> = []
+    const fresh = render(
+      <Terminal host="127.0.0.1" port={19022} onSession={(session) => freshSessions.push(session)} />,
+    )
+    await waitFor(() => expect(MockWebSocket.instances).toHaveLength(3))
+    const freshSession = freshSessions[freshSessions.length - 1]
+    expect(freshSession.getVisibleText()).toBe('')
+    terminalInstances[2].setBuffer(['fresh mount text'])
+    await user.click(screen.getByRole('button', { name: 'Export current session' }))
+    const content = await readBlobText(downloads[1].blob)
+    expect(content).toBe('fresh mount text')
+    expect(content).not.toContain('old endpoint text')
+    expect(content).not.toContain('旧终端文本')
+    expect(setItem).not.toHaveBeenCalled()
+    fresh.unmount()
+  })
+
+  it('localizes the download action and scope explanation with accessible description and keyboard activation', async () => {
+    const user = userEvent.setup()
+    const downloads = captureDownloads()
+    const cases = [
+      {
+        language: 'en-US',
+        label: 'Export current session',
+        scope: 'This saves a plain-text file with only the text currently retained in this terminal. Earlier text that was evicted or discarded is not included. Save before the terminal is replaced, the page is refreshed, or you leave or switch Labs.',
+      },
+      {
+        language: 'zh-CN',
+        label: '导出当前会话',
+        scope: '此操作会保存一个纯文本文件，其中仅包含此终端当前保留的文本。之前已移出或丢弃的文本不会包含在内。请在终端被替换、刷新页面或离开或切换实验之前保存。',
+      },
+    ]
+
+    for (const [index, entry] of cases.entries()) {
+      await i18n.changeLanguage(entry.language)
+      const { unmount } = render(<Terminal host="127.0.0.1" port={19020 + index} />)
+      await waitFor(() => expect(MockWebSocket.instances).toHaveLength(index + 1))
+      act(() => {
+        MockWebSocket.instances[index].open()
+      })
+      terminalInstances[index].setBuffer([`${entry.language} retained text`])
+
+      const button = await screen.findByRole('button', { name: entry.label })
+      expect(button).toHaveAccessibleName(entry.label)
+      expect(button).toHaveAccessibleDescription(entry.scope)
+      expect(screen.getByText(entry.scope)).toBeVisible()
+
+      await user.tab()
+      expect(button).toHaveFocus()
+      await user.keyboard('{Enter}')
+      expect(downloads).toHaveLength(index + 1)
+      expect(await readBlobText(downloads[index].blob)).toBe(`${entry.language} retained text`)
+      expect(terminalInstances[index].attachCustomKeyEventHandler).toHaveBeenCalledTimes(1)
+      expect(terminalInstances[index].onKey).not.toHaveBeenCalled()
+      unmount()
+    }
   })
 })

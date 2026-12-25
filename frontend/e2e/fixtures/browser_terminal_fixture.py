@@ -16,6 +16,7 @@ sys.path.insert(0, str(REPO_ROOT / "baseline" / "terminal"))
 from ws_protocol import accept_key, encode_frame, read_frame  # noqa: E402
 
 BANNER = b"BROWSER-CHALLENGE ready\n"
+RETAINED_SAMPLE = "RETAINED-LINE-ONE\n保留行二 — café π\n".encode("utf-8")
 
 
 def _read_http_headers(conn: socket.socket) -> tuple[str, dict[str, str], bytes]:
@@ -58,7 +59,11 @@ def _read_frame(conn: socket.socket, pending: bytearray) -> tuple[int, bytes]:
 
 
 def _serve_client(
-    conn: socket.socket, echo: bool, bracketed_paste: bool, disconnect_on_input: bool
+    conn: socket.socket,
+    echo: bool,
+    bracketed_paste: bool,
+    disconnect_on_input: bool,
+    retained_sample: bool,
 ) -> None:
     pending = bytearray()
     try:
@@ -88,6 +93,8 @@ def _serve_client(
         if bracketed_paste:
             # Enable bracketed paste mode the way a Challenge PTY would.
             _send_frame(conn, b"\x1b[?2004h")
+        if retained_sample:
+            _send_frame(conn, RETAINED_SAMPLE)
         while True:
             opcode, payload = _read_frame(conn, pending)
             if opcode == 0x8:
@@ -117,12 +124,14 @@ class BrowserTerminalFixture:
         echo: bool = True,
         bracketed_paste: bool = False,
         disconnect_on_input: bool = False,
+        retained_sample: bool = False,
     ):
         self.host = host
         self.port = port
         self.echo = echo
         self.bracketed_paste = bracketed_paste
         self.disconnect_on_input = disconnect_on_input
+        self.retained_sample = retained_sample
         self._sock: Optional[socket.socket] = None
         self._thread: Optional[threading.Thread] = None
         self._stop = threading.Event()
@@ -151,7 +160,13 @@ class BrowserTerminalFixture:
                 break
             threading.Thread(
                 target=_serve_client,
-                args=(conn, self.echo, self.bracketed_paste, self.disconnect_on_input),
+                args=(
+                    conn,
+                    self.echo,
+                    self.bracketed_paste,
+                    self.disconnect_on_input,
+                    self.retained_sample,
+                ),
                 daemon=True,
             ).start()
 
@@ -175,6 +190,7 @@ def main(argv: Optional[list[str]] = None) -> int:
     parser.add_argument("--no-echo", action="store_true")
     parser.add_argument("--bracketed-paste", action="store_true")
     parser.add_argument("--disconnect-on-input", action="store_true")
+    parser.add_argument("--retained-sample", action="store_true")
     args = parser.parse_args(argv)
     fixture = BrowserTerminalFixture(
         host=args.host,
@@ -182,6 +198,7 @@ def main(argv: Optional[list[str]] = None) -> int:
         echo=not args.no_echo,
         bracketed_paste=args.bracketed_paste,
         disconnect_on_input=args.disconnect_on_input,
+        retained_sample=args.retained_sample,
     ).start()
     print(f"listening on ws://{fixture.host}:{fixture.port}", flush=True)
     try:

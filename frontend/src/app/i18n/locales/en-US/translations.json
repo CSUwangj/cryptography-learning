@@ -268,7 +268,9 @@
   "terminal": {
     "disconnected": "Disconnected from Challenge",
     "retry": "Retry",
-    "exit": "Exit"
+    "exit": "Exit",
+    "download": "Export current session",
+    "downloadScope": "This saves a plain-text file with only the text currently retained in this terminal. Earlier text that was evicted or discarded is not included. Save before the terminal is replaced, the page is refreshed, or you leave or switch Labs."
   },
   "loading": "Loading"
 }
