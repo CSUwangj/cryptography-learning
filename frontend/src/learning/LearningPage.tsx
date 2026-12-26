@@ -1,8 +1,9 @@
-import React, { useEffect, useRef, useState, type PropsWithChildren } from 'react'
+import React, { useEffect, useLayoutEffect, useRef, useState, type PropsWithChildren } from 'react'
 import { Breadcrumb, Breadcrumbs, Button, Callout, Card, H2, H3, HTMLSelect, InputGroup, Spinner, TextArea } from '@blueprintjs/core'
 import styled from '@emotion/styled'
+import { CombinedGraphQLErrors } from '@apollo/client'
 import { useApolloClient } from '@apollo/client/react'
-import { Link, Route, Switch, useHistory, useParams } from 'react-router-dom'
+import { Link, Route, Switch, useHistory, useLocation } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 import type { TFunction } from 'i18next'
 import { Markdown } from 'practice'
@@ -14,6 +15,7 @@ import {
   type BrowserLessonSession,
   type LessonDocuments as RuntimeLessonDocuments,
   type LessonSessionState,
+  type Result,
 } from 'lesson_runtime'
 import { hex, type AlphabetPolicyValue, type AlphabetTextValue, type CryptoValue, type Diagnostic } from 'crypto_graph'
 import { RenderHost, visualizerCatalog } from '../visualizers'
@@ -98,7 +100,7 @@ type LoadState =
   | { status: 'loading' }
   | { status: 'not-found' }
   | { status: 'error', diagnostics: readonly Diagnostic[] }
-  | { status: 'ready', state: LessonSessionState }
+  | { status: 'ready', state: LessonSessionState, entering?: true, diagnostics?: readonly Diagnostic[] }
 
 const diagnostic = (message: string): Diagnostic => ({
   code: 'lesson.load-failed',
@@ -281,15 +283,19 @@ const PreviousResultNotice: React.FC<{ immediate: boolean }> = ({ immediate }) =
   return immediate || elapsed ? <Callout intent="warning" role="status">{t('learning.previousResult')}</Callout> : null
 }
 
-const LessonView: React.FC = () => {
-  const { lessonId } = useParams<LessonRoute>()
+const LessonView: React.FC<LessonRoute> = ({ lessonId }) => {
   const { i18n, t } = useTranslation()
+  const language = i18n.language
   const history = useHistory()
+  const location = useLocation()
+  const requestedStep = new URLSearchParams(location.search).get('step')
   const catalog = useLearningCatalog()
   const catalogLesson = catalog.categories?.flatMap((category) => category.lessons).find((lesson) => lesson.id === lessonId)
   const client = useApolloClient()
   const session = useRef<BrowserLessonSession | null>(null)
-  const activeLesson = useRef<string | null>(null)
+  const terminalRequest = useRef<Promise<Result<LessonSessionState>>>(undefined)
+  const [documents, setDocuments] = useState<{ language: string, value: RuntimeLessonDocuments }>()
+  const appliedDocuments = useRef<typeof documents>(undefined)
   const [load, setLoad] = useState<LoadState>({ status: 'loading' })
   const [editRevision, setEditRevision] = useState(0)
   const [visualizerSurface, setVisualizerSurface] = useState<HTMLDivElement | null>(null)
@@ -327,84 +333,89 @@ const LessonView: React.FC = () => {
 
   useEffect(() => {
     let disposed = false
-    setLoad((previous) => {
-      const step = previous.status === 'ready' && activeLesson.current === lessonId
-        ? session.current?.lesson.steps[previous.state.stepIndex] : undefined
-      const comparison = step?.visualizer?.compare
-      const retainComparison = previous.status === 'ready' && step && comparison
-        && previous.state.comparisons[step.id] && session.current?.lesson.graphs[comparison.graph]?.graph.schema === 2
-      return step?.presentation?.kind === 'spn-cipher' || retainComparison ? previous : { status: 'loading' }
-    })
-    const apply = async (documents: RuntimeLessonDocuments) => {
-      if (activeLesson.current === lessonId && session.current) {
-        const updated = session.current.updateDocuments(documents, i18n.language, t, visualizerCatalog)
-        if (!updated.ok) {
-          if (!disposed) setLoad({ status: 'error', diagnostics: updated.diagnostics })
-          return
-        }
-      } else {
-        const created = createBrowserLessonSession(documents, i18n.language, t, visualizerCatalog)
-        if (!created.ok) {
-          if (!disposed) setLoad({ status: 'error', diagnostics: created.diagnostics })
-          return
-        }
-        session.current?.dispose()
-        session.current = created.value
-        activeLesson.current = lessonId
-      }
-      const current = session.current!
-      const entered = await current.enter()
-      if (!disposed && session.current === current) {
-        if (entered.ok || entered.diagnostics.every(({ code }) => code === 'lesson.execution-cancelled')) {
-          setLoad({ status: 'ready', state: current.state() })
-        }
-        else setLoad({ status: 'error', diagnostics: entered.diagnostics })
-      }
-    }
     const loadDocuments = async () => {
       try {
-        const selectedDocuments = await loadLessonDocuments(client, lessonId, i18n.language)
-        if (!selectedDocuments) {
+        const selected = await loadLessonDocuments(client, lessonId, language)
+        if (disposed || i18n.language !== language) return
+        if (!selected) {
           setLoad({ status: 'error', diagnostics: [diagnostic(t('learning.loadError'))] })
           return
         }
-        const fallback = lessonDefaultLocale(selectedDocuments.lesson)
-        if (!fallback) {
-          if (!disposed) void apply({
-            lesson: selectedDocuments.lesson,
-            locales: selectedDocuments.locale === null ? {} : { [i18n.language]: selectedDocuments.locale },
-          })
-          return
-        }
-        const locale = selectedDocuments.locale
-        if (locale === null || fallback !== i18n.language) {
+        const fallback = lessonDefaultLocale(selected.lesson)
+        const locales = selected.locale === null ? {} : { [language]: selected.locale }
+        if (fallback && (selected.locale === null || fallback !== language)) {
           const fallbackDocuments = await loadLessonDocuments(client, lessonId, fallback)
-          const fallbackLocale = fallbackDocuments?.locale
-          if (fallbackLocale === null || fallbackLocale === undefined) {
+          if (disposed || i18n.language !== language) return
+          if (fallbackDocuments?.locale == null) {
             setLoad({ status: 'error', diagnostics: [diagnostic(t('learning.missingDefaultLocale'))] })
             return
           }
-          if (!disposed) void apply({
-            lesson: selectedDocuments.lesson,
-            locales: locale === null
-              ? { [fallback]: fallbackLocale }
-              : { [fallback]: fallbackLocale, [i18n.language]: locale },
-          })
-          return
+          locales[fallback] = fallbackDocuments.locale
         }
-        if (!disposed) void apply({ lesson: selectedDocuments.lesson, locales: { [i18n.language]: locale } })
+        setDocuments({ language, value: { lesson: selected.lesson, locales } })
       } catch (error) {
-        const graphQLErrors = (error as { errors?: readonly { extensions?: { code?: string } }[] }).errors
-        if (!disposed) setLoad(graphQLErrors?.some((item) => item.extensions?.code?.endsWith(' not found'))
+        if (!disposed && i18n.language === language) setLoad(CombinedGraphQLErrors.is(error) && error.errors.some(({ extensions }) =>
+          typeof extensions?.code === 'string' && extensions.code.endsWith(' not found'))
           ? { status: 'not-found' }
           : { status: 'error', diagnostics: [diagnostic(t('learning.loadError'))] })
       }
     }
     void loadDocuments()
     return () => { disposed = true }
-  }, [client, i18n.language, lessonId, t])
+  }, [client, i18n, language, lessonId, t])
 
-  useEffect(() => () => session.current?.dispose(), [])
+  useLayoutEffect(() => {
+    if (history.location !== location) return
+    if (documents?.language !== language) {
+      // A history entry can change while the new locale is still loading.
+      setLoad((previous) => previous.status === 'ready'
+        && previous.state.stepId !== (requestedStep ?? session.current?.lesson.steps[0].id)
+        ? { status: 'loading' } : previous)
+      return
+    }
+    if (appliedDocuments.current !== documents) {
+      if (session.current) {
+        const updated = session.current.updateDocuments(documents.value, language, t, visualizerCatalog)
+        if (!updated.ok) {
+          setLoad({ status: 'error', diagnostics: updated.diagnostics })
+          return
+        }
+      } else {
+        const created = createBrowserLessonSession(documents.value, language, t, visualizerCatalog)
+        if (!created.ok) {
+          setLoad({ status: 'error', diagnostics: created.diagnostics })
+          return
+        }
+        session.current = created.value
+      }
+      appliedDocuments.current = documents
+    }
+    const current = session.current!
+    const index = requestedStep === null ? 0 : current.lesson.steps.findIndex(({ id }) => id === requestedStep)
+    if (index < 0) {
+      const query = new URLSearchParams(location.search)
+      query.delete('step')
+      history.replace({ pathname: location.pathname, search: query.toString(), hash: location.hash })
+      return
+    }
+    let disposed = false
+    terminalRequest.current = undefined
+    const pending = current.openStep(index)
+    setLoad((previous) => previous.status === 'ready'
+      ? { status: 'ready', state: current.state(), entering: true } : { status: 'loading' })
+    void pending.then((entered) => {
+      if (disposed || i18n.language !== language || history.location !== location) return
+      const diagnostics = entered.ok ? undefined : entered.diagnostics.filter(({ code }) => code !== 'lesson.execution-cancelled')
+      setLoad({ status: 'ready', state: current.state(), diagnostics })
+    })
+    return () => { disposed = true }
+  }, [documents, history, i18n, language, location, requestedStep, t])
+
+  useEffect(() => () => {
+    session.current?.dispose()
+    session.current = null
+    appliedDocuments.current = undefined
+  }, [])
 
   if (load.status === 'loading') return <Spinner aria-label={t('learning.loadingLesson')} />
   if (load.status === 'not-found') return <NotFound />
@@ -419,7 +430,9 @@ const LessonView: React.FC = () => {
   const scheduleExecution = step.overlay && (state.snapshots[step.overlay.step] ?? scheduleComparison?.executions.baseline)
   const scheduleGraph = scheduleStep?.visualizer?.compare?.graph ?? scheduleStep?.execute?.graph
   const locale = current.lesson.locales[state.locale]
-  const refresh = () => setLoad({ status: 'ready', state: current.state() })
+  const refresh = (state = current.state(), diagnostics?: readonly Diagnostic[]) => setLoad((previous) => ({
+    status: 'ready', state, diagnostics, entering: previous.status === 'ready' ? previous.entering : undefined,
+  }))
   const checkResult = state.checkResults[step.id]
   const acceptedDiagnostic = state.acceptedDiagnostics[step.id]
   const executionDiagnostic = state.executionDiagnostics[step.id]
@@ -435,31 +448,44 @@ const LessonView: React.FC = () => {
   const previousResult = Boolean(captured && !state.snapshots[step.id])
   const cipher = classicalCipherData(step, current.lesson, state)
   const caesarInput = previousResult ? undefined : cipher?.caesar?.input
-  const publishExecution = async (pending: ReturnType<BrowserLessonSession['enter']>) => {
-    const result = await pending
-    if (session.current !== current) return
+  const isCurrentView = () => session.current === current && history.location === location && i18n.language === language
+  const publishResult = (result: Result<LessonSessionState>) => {
+    if (!isCurrentView()) return
     if (result.ok) refresh()
-    else if (!result.diagnostics.every(({ code }) => code === 'lesson.execution-cancelled')) {
-      setLoad({ status: 'error', diagnostics: result.diagnostics })
+    else {
+      const diagnostics = result.diagnostics.filter(({ code }) => code !== 'lesson.execution-cancelled')
+      if (diagnostics.length) refresh(current.state(), diagnostics)
     }
+  }
+  const activateTerminalAction = async () => {
+    if (!terminalAction || !isCurrentView() || load.entering || terminalRequest.current) return
+    const pending = current.runStepAction(step.id, { retryExecution: terminalAction === 'learning.retryExecution' })
+    terminalRequest.current = pending
+    setLoad({ ...load, entering: true })
+    const result = await pending
+    if (terminalRequest.current !== pending) return
+    terminalRequest.current = undefined
+    if (!isCurrentView()) return
+    setLoad((previous) => previous.status === 'ready' ? { ...previous, entering: undefined } : previous)
+    publishResult(result)
   }
   const executeEdit = () => {
     const pending = current.enter()
     setEditRevision((revision) => revision + 1)
     refresh()
-    void publishExecution(pending)
+    void pending.then(publishResult)
   }
-  const navigate = async (direction: 'next' | 'previous') => {
-    if (direction === 'next') {
-      const pending = current.next()
-      if (step.classicalEdit || current.lesson.steps[current.state().stepIndex].classicalEdit) refresh()
-      await publishExecution(pending)
-    } else {
-      const pending = current.previous()
-      if (step.classicalEdit || current.lesson.steps[current.state().stepIndex].classicalEdit) refresh()
-      await pending
-      if (session.current === current) refresh()
+  const navigate = async (offset: -1 | 1) => {
+    if (!isCurrentView() || (offset === 1 && load.entering)) return
+    const pending = offset === 1 && !load.diagnostics?.length ? current.finishBeforeNext() : undefined
+    if (pending) {
+      const result = await pending
+      if (!isCurrentView()) return
+      if (result) return publishResult(result)
     }
+    const query = new URLSearchParams(location.search)
+    query.set('step', current.lesson.steps[state.stepIndex + offset].id)
+    history.push({ pathname: location.pathname, search: query.toString(), hash: location.hash })
   }
   const alphabet = step.classicalEdit?.alphabet
   const alphabetDiagnostic = state.alphabetDiagnostics[step.id]
@@ -637,7 +663,7 @@ const LessonView: React.FC = () => {
               const changed = current.setInput(caesarInput, String(shift))
               if (!changed.ok) { refresh(); return }
               if (step.classicalEdit) executeEdit()
-              else void publishExecution(current.enter())
+              else void current.enter().then(publishResult)
             } : undefined,
           },
           policy: cipher.policy,
@@ -647,6 +673,8 @@ const LessonView: React.FC = () => {
     </div>}
     {acceptedDiagnostic && <Callout intent="primary">{diagnosticText(acceptedDiagnostic, t)}</Callout>}
     {executionDiagnostic && <Callout intent="danger">{diagnosticText(executionDiagnostic, t)}</Callout>}
+    {!!load.diagnostics?.length && <Callout intent="danger">{load.diagnostics.map((item, index) =>
+      <p key={`${item.code}-${item.path}-${index}`}>{diagnosticText(item, t)}</p>)}</Callout>}
     {step.check?.kind === 'choice' && <fieldset>
       <legend>{t('learning.check')}</legend>
       {step.check.options.map((option) => <Button
@@ -654,7 +682,7 @@ const LessonView: React.FC = () => {
         active={checkResult?.kind === 'choice' && checkResult.selected === option.id}
         onClick={() => {
           const result = current.selectChoice(option.id)
-          if (result.ok) setLoad({ status: 'ready', state: result.value })
+          if (result.ok) refresh(result.value)
           else setLoad({ status: 'error', diagnostics: result.diagnostics })
         }}
       >{locale.texts[option.label]}</Button>)}
@@ -663,11 +691,9 @@ const LessonView: React.FC = () => {
       {locale.texts[checkResult.feedback]}
     </Callout>}
     {(!step.classicalEdit || current.lesson.steps.length > 1) && <p>
-      <Button disabled={state.stepIndex === 0} onClick={() => void navigate('previous')}>{t('learning.previous')}</Button>
-      <Button disabled={lastStep} onClick={() => void navigate('next')}>{t('learning.next')}</Button>
-      {terminalAction && <Button onClick={() => void publishExecution(current.runStepAction(step.id, {
-        retryExecution: terminalAction === 'learning.retryExecution',
-      }))}>
+      <Button disabled={state.stepIndex === 0} onClick={() => void navigate(-1)}>{t('learning.previous')}</Button>
+      <Button disabled={lastStep} aria-disabled={!lastStep && load.entering} onClick={() => void navigate(1)}>{t('learning.next')}</Button>
+      {terminalAction && <Button disabled={load.entering} onClick={() => void activateTerminalAction()}>
         {t(terminalAction)}
       </Button>}
     </p>}
@@ -683,7 +709,8 @@ export const LearningPage: React.FC = () => {
   }, [t])
   return <PageFrame>
     <Switch>
-      <Route exact path="/learning/:lessonId" component={LessonView} />
+      <Route exact path="/learning/:lessonId" render={({ match: { params: { lessonId } } }) =>
+        <LessonView key={lessonId} lessonId={lessonId} />} />
       <Route exact path="/learning" component={LessonCatalog} />
     </Switch>
   </PageFrame>

@@ -1,0 +1,10 @@
+title: 复用先前结果
+summary: 将先前的输出与掩码组合。
+texts:
+  start: 从示例开头开始。
+  prepare: 准备第一个值。
+  calculate: 查看组合后的值。
+  verify: 检查先前的结果。
+  expected: 预期值
+  match: 两个值相同。
+  mismatch: 两个值不同。

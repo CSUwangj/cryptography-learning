@@ -11,7 +11,7 @@ import {
   type Diagnostic,
   type WorkerExecutionSnapshot,
 } from '../crypto_graph'
-import { compileLesson, decodeLessonValue, equalCryptoValues, type CompiledLesson, type LessonDocuments, type LessonValueReference, type Result, type VisualizerCatalog } from './compiler'
+import { compileLesson, decodeLessonValue, equalCryptoValues, type CompiledLesson, type CompiledStep, type LessonDocuments, type LessonValueReference, type Result, type VisualizerCatalog } from './compiler'
 
 export type LessonCheckResult =
   | { readonly kind: 'equal', readonly matched: boolean, readonly feedback: string }
@@ -389,19 +389,18 @@ export class BrowserLessonSession {
     return value && typeof value !== 'string' ? value : undefined
   }
 
-  private async executeComparison(stepId: string): Promise<Result<LessonSessionState>> {
+  private async executeComparison(stepId: string, owner = stepId, generation = this.generation): Promise<Result<LessonSessionState>> {
     const prepared = prepareLessonComparison(this.lesson, stepId,
       (reference, side) => this.referenceValue(reference, side), (id) => this.comparisons.has(id))
     if (!prepared.ok) return prepared
     const request = ++this.request
     const requestId = `${stepId}-${request}`
-    const generation = this.generation
     const response = await this.worker.execute({
       requestId,
       kind: 'compare',
       payload: prepared.value,
     }).result
-    if (!this.isCurrent(stepId, generation) || request !== this.request) return this.cancelled(stepId)
+    if (!this.isCurrent(owner, generation) || request !== this.request) return this.cancelled(owner)
     if (response.kind === 'comparison') {
       this.comparisons.set(stepId, response.comparison)
       this.executionDiagnostics.delete(stepId)
@@ -517,29 +516,125 @@ export class BrowserLessonSession {
   async runStepAction(stepId: string, { retryExecution = false } = {}): Promise<Result<LessonSessionState>> {
     const step = this.lesson.steps[this.index]
     if (step.id !== stepId) return this.cancelled(stepId)
-    return retryExecution ? this.executeCurrentStep(step) : this.enter()
+    return retryExecution ? this.executeCurrentStep(step) : this.openStep(this.index)
+  }
+
+  async openStep(index: number): Promise<Result<LessonSessionState>> {
+    this.moveTo(index)
+    const step = this.lesson.steps[index]
+    const generation = this.generation
+    const pending = this.prepareDependencies(step, step, generation)
+    if (pending) {
+      const blocked = await pending
+      if (!this.isCurrent(step.id, generation)) return this.cancelled(step.id)
+      if (blocked) return blocked
+    }
+    const presentation = this.prepareDependencies(step, step, generation, true)
+    if (!presentation) return this.enter()
+    const unavailable = await presentation
+    if (!this.isCurrent(step.id, generation)) return this.cancelled(step.id)
+    if (unavailable?.ok === false && unavailable.diagnostics.some(({ code }) => code === 'lesson.execution-cancelled')) return unavailable
+    const entered = await this.enter()
+    return entered.ok && unavailable && !unavailable.ok ? unavailable : entered
+  }
+
+  private prepareDependencies(step: CompiledStep, owner: CompiledStep, generation: number, auxiliary = false): Promise<StepExecutionResult | undefined> | undefined {
+    let dependencies: Set<string> | undefined
+    const comparison = step.visualizer?.compare
+    const addOwner = (id: string) => {
+      if (id === step.id || this.snapshots.has(id) || this.comparisons.has(id)) return
+      // Keep existing field-level validation and captured results for invalidated classical operands.
+      if (!comparison && step === owner && this.invalidatedByClassicalEdit.has(id)) return
+      (dependencies ??= new Set()).add(id)
+    }
+    const addBinding = (binding: unknown) => {
+      if (binding && typeof binding === 'object' && 'step' in binding && typeof binding.step === 'string') addOwner(binding.step)
+    }
+    if (auxiliary) {
+      if (step.overlay) addOwner(step.overlay.step)
+      if (step.check?.kind === 'equal') {
+        addBinding(step.check.actual)
+        addBinding(step.check.expected)
+      }
+      Object.values(step.visualizer?.bindings ?? {}).forEach(addBinding)
+    } else if (comparison && !this.comparisons.has(step.id)) {
+      if (comparison.keyChange) addOwner(comparison.keyChange)
+      for (const { baseline, changed } of Object.values(comparison.bindings)) {
+        addBinding(baseline)
+        addBinding(changed)
+      }
+    } else if (!comparison && !this.snapshots.has(step.id)) {
+      Object.values(step.execute?.bindings ?? {}).forEach(addBinding)
+    }
+    if (dependencies) return this.prepareOwners(dependencies, owner, generation, auxiliary)
+  }
+
+  private async prepareOwners(dependencies: ReadonlySet<string>, owner: CompiledStep, generation: number, auxiliary: boolean): Promise<StepExecutionResult | undefined> {
+    let failure: StepExecutionResult | undefined
+    for (const id of dependencies) {
+      if (this.snapshots.has(id) || this.comparisons.has(id)) continue
+      const blocked = await this.prepareOwner(id, owner, generation)
+      if (!this.isCurrent(owner.id, generation)) return this.cancelled(owner.id)
+      if (blocked && !auxiliary) return blocked
+      if (blocked?.ok === false) {
+        if (blocked.diagnostics.some(({ code }) => code === 'lesson.execution-cancelled')) return blocked
+        failure ??= blocked
+      }
+    }
+    return failure
+  }
+
+  private async prepareOwner(id: string, owner: CompiledStep, generation: number): Promise<StepExecutionResult | undefined> {
+    const prerequisite = this.lesson.steps.find((candidate) => candidate.id === id)!
+    let failure = this.executionDiagnostics.get(id) ?? this.acceptedDiagnostics.get(id)
+    if (!failure) {
+      const pending = this.prepareDependencies(prerequisite, owner, generation)
+      if (pending) {
+        const blocked = await pending
+        if (blocked) return blocked
+      }
+      if (!this.isCurrent(owner.id, generation)) return this.cancelled(owner.id)
+      const result: StepExecutionResult = prerequisite.visualizer?.compare
+        ? await this.executeComparison(id, owner.id, generation)
+        : await this.executeStep(prerequisite, owner, generation)
+      if (!result.ok) return result
+      if (result.preflightBlocked && this.operandDiagnostics.has(owner.id)) return result
+      failure = this.executionDiagnostics.get(id) ?? this.acceptedDiagnostics.get(id) ?? this.operandDiagnostics.get(id)?.diagnostic
+    }
+    if (failure) return { ok: false, diagnostics: [failure] }
+  }
+
+  finishBeforeNext(): Promise<Result<LessonSessionState> | undefined> | undefined {
+    const current = this.lesson.steps[this.index]
+    if (current.visualizer?.compare && !this.comparisons.has(current.id)) return this.openStep(this.index)
+    if (!current.classicalEdit && this.awaitsExecution(current)) return this.executeCurrentStep(current)
+    const pending = this.pendingClassicalExecution
+    if (current.classicalEdit && pending?.generation === this.generation) {
+      return pending.result.then((result) => {
+        if (!this.isCurrent(current.id, pending.generation)) return this.cancelled(current.id)
+        if (!result.ok || this.index === this.lesson.steps.length - 1 || !this.snapshots.has(current.id)) return result
+      })
+    }
   }
 
   async next(): Promise<Result<LessonSessionState>> {
-    const current = this.lesson.steps[this.index]
-    if (current.visualizer?.compare && !this.comparisons.has(current.id)) return this.executeComparison(current.id)
-    const target = !current.classicalEdit && this.awaitsExecution(current)
-      ? this.index
-      : Math.min(this.lesson.steps.length - 1, this.index + 1)
-    const pending = this.pendingClassicalExecution
-    if (current.classicalEdit && pending?.generation === this.generation) {
-      const result = await pending.result
-      if (!this.isCurrent(current.id, pending.generation)) return this.cancelled(current.id)
-      if (!result.ok || target === this.index || !this.snapshots.has(current.id)) return result
+    const pending = this.finishBeforeNext()
+    if (pending) {
+      const result = await pending
+      if (result) return result
     }
-    if (target !== this.index) {
-      this.generation += 1
-      this.worker.cancel()
-    }
-    this.index = target
-    const step = this.lesson.steps[target]
+    this.moveTo(Math.min(this.lesson.steps.length - 1, this.index + 1))
+    const step = this.lesson.steps[this.index]
     if (step.visualizer?.compare) return this.executeComparison(step.id)
     return this.executeCurrentStep(step)
+  }
+
+  private moveTo(index: number): void {
+    if (index !== this.index) {
+      this.generation += 1
+      this.worker.cancel()
+      this.index = index
+    }
   }
 
   private async executeCurrentStep(step: CompiledLesson['steps'][number]): Promise<Result<LessonSessionState>> {
@@ -668,7 +763,6 @@ export class BrowserLessonSession {
       }
       this.executionIdentities.set(step.id, requestId)
       if (step.id === owner.id) return this.completeStep(step, generation)
-      this.evaluateCheck(step.id)
       return { ok: true, value: this.state() }
     }
     if (response.kind === 'diagnostic') {

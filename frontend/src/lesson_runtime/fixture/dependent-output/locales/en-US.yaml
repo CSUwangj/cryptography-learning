@@ -1,0 +1,10 @@
+title: Reuse an earlier result
+summary: Combine an earlier output with a mask.
+texts:
+  start: Start of the guarded example.
+  prepare: Prepare the first value.
+  calculate: Inspect the combined value.
+  verify: Check the earlier result.
+  expected: Expected value
+  match: The values match.
+  mismatch: The values differ.
