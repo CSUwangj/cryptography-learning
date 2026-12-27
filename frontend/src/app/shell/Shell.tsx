@@ -211,9 +211,11 @@ export const Shell: React.FC<PropsWithChildren> = ({ children }) => {
             onClick={toggleTheme}
           />
           <NavbarDivider />
+          {/* A fixed menu width keeps the exiting menu from narrowing or widening when the selected locale re-renders its options. */}
           <Select<string>
             items={items}
             filterable={false}
+            menuProps={{style: {width: 224}}}
             itemRenderer={(s, {handleClick, modifiers}) => <I18nRender s={s} handleClick={handleClick} modifiers={modifiers} />}
             onItemSelect={(i) => {i18n.changeLanguage(i)}}
           >

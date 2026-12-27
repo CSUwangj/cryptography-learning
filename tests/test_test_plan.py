@@ -283,6 +283,33 @@ class TestPlanTest(unittest.TestCase):
             ],
         )
 
+    def test_shell_language_change_selects_focused_browser_regression(self):
+        plan = test_plan.plan_paths(["frontend/src/app/shell/Shell.tsx"])
+        checks = {item["id"]: item for item in plan["checks"]}
+        self.assertEqual(checks["browser_shell-language"]["cwd"], "frontend")
+        self.assertEqual(checks["browser_shell-language"]["argv"], [
+            "npx", "playwright", "test", "--project=chromium", "e2e/shell-language.spec.ts",
+        ])
+        self.assertEqual(checks["frontend_lint"]["argv"], ["npm", "run", "lint"])
+        self.assertEqual(checks["frontend_typecheck"]["argv"], ["npm", "run", "typecheck"])
+        self.assertIn("src/app/i18n/noEmbeddedUiResources.test.ts", checks["frontend-tests"]["argv"])
+        self.assertTrue(any(
+            path.startswith("src/app/") and path.endswith((".test.ts", ".test.tsx"))
+            for path in checks["frontend-tests"]["argv"][5:]
+        ))
+        self.assertFalse(any("fallback" in reason for item in plan["checks"] for reason in item["reasons"]))
+
+        demo = {item["id"]: item["argv"] for item in test_plan.plan_paths([
+            "frontend/e2e/sliding-window.spec.ts",
+        ])["checks"]}
+        self.assertEqual(demo["browser_sliding-window"], [
+            "npx", "playwright", "test", "--project=chromium", "e2e/sliding-window.spec.ts",
+        ])
+        demo_entry = {item["id"] for item in test_plan.plan_paths([
+            "frontend/demos/main.tsx",
+        ])["checks"]}
+        self.assertIn("browser_sliding-window", demo_entry)
+
     def test_local_browser_ownership_selects_real_endpoint_regression(self):
         for path in ("frontend/playwright.config.ts", "frontend/scripts/playwright-server.mjs"):
             with self.subTest(path=path):

@@ -203,6 +203,13 @@ def plan_paths(paths, repo=ROOT):
                 add("frontend_typecheck", "frontend", ["npm", "run", "typecheck"], "GraphQL client contract changed")
             elif path.startswith("frontend/src/"):
                 if (
+                    path == "frontend/src/app/shell/Shell.tsx"
+                    and (repo / "frontend/e2e/shell-language.spec.ts").is_file()
+                ):
+                    add("browser_shell-language", "frontend", [
+                        "npx", "playwright", "test", "--project=chromium", "e2e/shell-language.spec.ts",
+                    ], "Shell language menu has narrow-viewport browser coverage")
+                if (
                     not path.endswith((".test.ts", ".test.tsx"))
                     and path.startswith(("frontend/src/visualizers/", "frontend/src/lesson_runtime/"))
                 ):
