@@ -4,7 +4,7 @@ import { Card, H1 } from '@blueprintjs/core'
 import { Route, Switch } from 'react-router-dom'
 import styled from '@emotion/styled'
 import { Div, navbarHeight } from 'ui'
-import { LAB_PATTERN } from './routes'
+import { LAB_PATTERN, LabRouteParams } from './routes'
 import { LabPage } from './LabPage'
 import { PracticeBreadcrumb } from './PracticeBreadcrumb'
 
@@ -72,7 +72,9 @@ export const PracticePage: React.FC = () => {
   return <Container>
     <ContentWrapper>
       <Switch>
-        <Route exact path={LAB_PATTERN} component={LabPage} />
+        <Route exact path={LAB_PATTERN} render={({ match }) => (
+          <LabPage key={(match.params as LabRouteParams).lab} />
+        )} />
         <Route path='/practice' component={Welcome} />
       </Switch>
     </ContentWrapper>
