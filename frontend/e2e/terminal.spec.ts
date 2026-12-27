@@ -11,9 +11,14 @@ const downloadLabel = 'Export current session'
 const downloadScope = 'This saves a plain-text file with only the text currently retained in this terminal. Earlier text that was evicted or discarded is not included. Save before the terminal is replaced, the page is refreshed, or you leave or switch Labs.'
 const chineseDownloadLabel = '导出当前会话'
 const chineseDownloadScope = '此操作会保存一个纯文本文件，其中仅包含此终端当前保留的文本。之前已移出或丢弃的文本不会包含在内。请在终端被替换、刷新页面或离开或切换实验之前保存。'
+const fixtureEventPrefix = 'FIXTURE_EVENT '
+
+type FixtureEvent = { type: string, [key: string]: unknown }
 
 async function startFixture(args: string[] = []): Promise<{
   url: string
+  events: FixtureEvent[]
+  waitForEvent: (predicate: (event: FixtureEvent) => boolean) => Promise<FixtureEvent>
   stop: () => Promise<void>
 }> {
   const child: ChildProcessWithoutNullStreams = spawn(
@@ -21,17 +26,54 @@ async function startFixture(args: string[] = []): Promise<{
     [fixtureScript, ...args],
     { stdio: ['ignore', 'pipe', 'pipe'] },
   )
+  const events: FixtureEvent[] = []
+  const eventWaiters = new Set<(event: FixtureEvent) => void>()
+  let stdoutBuffer = ''
+  const waitForEvent = (predicate: (event: FixtureEvent) => boolean): Promise<FixtureEvent> => {
+    const existing = events.find(predicate)
+    if (existing) {
+      return Promise.resolve(existing)
+    }
+    const { promise, resolve, reject } = Promise.withResolvers<FixtureEvent>()
+    const waiter = (event: FixtureEvent) => {
+      if (!predicate(event)) {
+        return
+      }
+      clearTimeout(timer)
+      eventWaiters.delete(waiter)
+      resolve(event)
+    }
+    const timer = setTimeout(() => {
+      eventWaiters.delete(waiter)
+      reject(new Error('fixture event timeout'))
+    }, 10_000)
+    eventWaiters.add(waiter)
+    return promise
+  }
   const url = await new Promise<string>((resolve, reject) => {
     const timer = setTimeout(() => reject(new Error('fixture start timeout')), 10_000)
     child.stderr.on('data', (chunk: Buffer) => {
       process.stderr.write(chunk)
     })
     child.stdout.on('data', (chunk: Buffer) => {
-      const text = chunk.toString('utf8')
-      const match = text.match(/listening on (ws:\/\/\S+)/)
-      if (match) {
-        clearTimeout(timer)
-        resolve(match[1])
+      stdoutBuffer += chunk.toString('utf8')
+      const lines = stdoutBuffer.split('\n')
+      stdoutBuffer = lines.pop() ?? ''
+      for (const rawLine of lines) {
+        const line = rawLine.replace(/\r$/, '')
+        const match = line.match(/listening on (ws:\/\/\S+)/)
+        if (match) {
+          clearTimeout(timer)
+          resolve(match[1])
+          continue
+        }
+        if (line.startsWith(fixtureEventPrefix)) {
+          const event = JSON.parse(line.slice(fixtureEventPrefix.length)) as FixtureEvent
+          events.push(event)
+          for (const waiter of [...eventWaiters]) {
+            waiter(event)
+          }
+        }
       }
     })
     child.on('exit', (code) => {
@@ -42,6 +84,8 @@ async function startFixture(args: string[] = []): Promise<{
 
   return {
     url,
+    events,
+    waitForEvent,
     stop: async () => {
       child.kill('SIGTERM')
       await new Promise<void>((resolve) => {
@@ -609,6 +653,45 @@ test.describe('Terminal browser acceptance (#17)', () => {
       await expect(page.locator('#terminal')).toHaveCount(0)
       expect(await page.evaluate(() => window.__terminalHarness?.socketCounts.opened)).toBe(1)
       expect(await page.evaluate(() => window.__terminalHarness?.getVisibleText())).not.toContain('disconnect-marker')
+    } finally {
+      await fixture.stop()
+    }
+  })
+
+  test('representative PTY consumes corrected line abc through Python input()', async ({ page }) => {
+    const fixture = await startFixture(['--pty-input'])
+    try {
+      await openHarness(page, fixture.url)
+      await page.waitForFunction(() => window.__terminalHarness?.inbound.join('').includes('answer: '))
+      const settings = await fixture.waitForEvent((event) => event.type === 'pty-settings')
+      // Representative Linux PTY defaults: DEL erases, canonical input with
+      // ECHO/ECHOE, ICRNL maps CR to NL on input, ONLCR maps NL to CRLF output.
+      // Limits: this synthetic Python input() consumer and local PTY defaults
+      // do not prove Content runtime settings, BS/DEL equivalence or other OSes.
+      expect(settings.erase).toBe(0x7f)
+      expect(settings.icanon).toBe(true)
+      expect(settings.echo).toBe(true)
+      expect(settings.echoe).toBe(true)
+      expect(settings.icrnl).toBe(true)
+      expect(settings.inlcr).toBe(false)
+      expect(settings.igncr).toBe(false)
+      expect(settings.onlcr).toBe(true)
+
+      await page.locator('.xterm').click()
+      await page.keyboard.type('abx')
+      await page.keyboard.press('Backspace')
+      await page.keyboard.type('c')
+      await page.keyboard.press('Enter')
+
+      const consumed = await fixture.waitForEvent((event) => event.type === 'line-consumed')
+      await page.waitForFunction(() => window.__terminalHarness?.getVisibleText().includes('answer: abc'))
+      const state = await getHarness(page)
+      const outbound = state.outbound.join('')
+      expect(outbound).toBe('abx\x7fc\r')
+      expect(protocolHex(outbound)).toBe('61 62 78 7f 63 0d')
+      expect(consumed.value).toBe('abc')
+      expect(state.visible).toContain('answer: abc')
+      expect(state.visible).not.toContain('answer: abx')
     } finally {
       await fixture.stop()
     }
