@@ -133,6 +133,8 @@ def _serve_client(
     bracketed_paste: bool,
     disconnect_on_input: bool,
     retained_sample: bool,
+    burst_lines: int = 0,
+    burst_delay_ms: int = 0,
 ) -> None:
     pending = bytearray()
     try:
@@ -146,6 +148,16 @@ def _serve_client(
             _send_frame(conn, b"\x1b[?2004h")
         if retained_sample:
             _send_frame(conn, RETAINED_SAMPLE)
+        if burst_lines:
+            def send_burst() -> None:
+                try:
+                    _send_frame(conn, ("BURST-LINE\n" * burst_lines).encode("utf-8"))
+                except OSError:
+                    pass
+
+            timer = threading.Timer(max(burst_delay_ms, 0) / 1000, send_burst)
+            timer.daemon = True
+            timer.start()
         while True:
             opcode, payload = _read_frame(conn, pending)
             if opcode == 0x8:
@@ -336,6 +348,8 @@ class BrowserTerminalFixture:
         disconnect_on_input: bool = False,
         retained_sample: bool = False,
         pty_input: bool = False,
+        burst_lines: int = 0,
+        burst_delay_ms: int = 0,
     ):
         self.host = host
         self.port = port
@@ -344,6 +358,8 @@ class BrowserTerminalFixture:
         self.disconnect_on_input = disconnect_on_input
         self.retained_sample = retained_sample
         self.pty_input = pty_input
+        self.burst_lines = burst_lines
+        self.burst_delay_ms = burst_delay_ms
         self._sock: Optional[socket.socket] = None
         self._thread: Optional[threading.Thread] = None
         self._stop = threading.Event()
@@ -388,6 +404,8 @@ class BrowserTerminalFixture:
                         self.bracketed_paste,
                         self.disconnect_on_input,
                         self.retained_sample,
+                        self.burst_lines,
+                        self.burst_delay_ms,
                     ),
                     daemon=True,
                 ).start()
@@ -416,6 +434,8 @@ def main(argv: Optional[list[str]] = None) -> int:
     parser.add_argument("--disconnect-on-input", action="store_true")
     parser.add_argument("--retained-sample", action="store_true")
     parser.add_argument("--pty-input", action="store_true")
+    parser.add_argument("--burst-lines", type=int, default=0)
+    parser.add_argument("--burst-delay-ms", type=int, default=0)
     args = parser.parse_args(argv)
     fixture = BrowserTerminalFixture(
         host=args.host,
@@ -425,6 +445,8 @@ def main(argv: Optional[list[str]] = None) -> int:
         disconnect_on_input=args.disconnect_on_input,
         retained_sample=args.retained_sample,
         pty_input=args.pty_input,
+        burst_lines=args.burst_lines,
+        burst_delay_ms=args.burst_delay_ms,
     ).start()
     print(f"listening on ws://{fixture.host}:{fixture.port}", flush=True)
 

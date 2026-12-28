@@ -17,9 +17,9 @@
   "completion": {
     "title": "Completion Records",
     "courseRun": "Course Run",
-    "disclaimer": "These records are unofficial. Student IDs are self-asserted and unauthenticated.",
-    "student": "Student ID",
-    "students": "Students",
+    "disclaimer": "These records are unofficial. User IDs are self-asserted and unauthenticated.",
+    "student": "User ID",
+    "students": "Users",
     "observedLabs": "Observed Labs",
     "records": "Completion Records",
     "matrix": "Completion Records matrix",
@@ -270,7 +270,9 @@
     "retry": "Retry",
     "exit": "Exit",
     "download": "Export current session",
-    "downloadScope": "This saves a plain-text file with only the text currently retained in this terminal. Earlier text that was evicted or discarded is not included. Save before the terminal is replaced, the page is refreshed, or you leave or switch Labs."
+    "downloadScope": "This saves a plain-text file with only the text currently retained in this terminal. Earlier text that was evicted or discarded is not included. Save before the terminal is replaced, the page is refreshed, or you leave or switch Labs.",
+    "copyFailedHint": "Could not copy the selected text. Copy it manually from the terminal.",
+    "copySuccessHint": "Copied the selected text."
   },
   "loading": "Loading"
 }

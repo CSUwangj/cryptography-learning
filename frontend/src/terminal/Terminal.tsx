@@ -1,6 +1,8 @@
-import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
+import React, { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { useTranslation } from 'react-i18next'
-import { Terminal as XTerm } from '@xterm/xterm'
+import { Classes, Intent, Toast } from '@blueprintjs/core'
+import { Terminal as XTerm, type IBuffer, type IMarker } from '@xterm/xterm'
 import { FitAddon } from '@xterm/addon-fit'
 import { AttachAddon } from '@xterm/addon-attach'
 import '@xterm/xterm/css/xterm.css'
@@ -57,6 +59,39 @@ const TerminalScope = styled.p`
   overflow-wrap: anywhere;
 `
 
+const CopyToastGate = styled.div`
+  max-width: 100%;
+  pointer-events: auto;
+
+  > .${Classes.TOAST} {
+    pointer-events: none;
+  }
+`
+
+// Keep pointer presses on the overlay from blurring xterm or reaching its selection handler.
+function keepTerminalFocus(event: React.MouseEvent<HTMLDivElement>) {
+  event.preventDefault()
+  event.stopPropagation()
+}
+
+function removeToastTabStop(element: HTMLDivElement | null) {
+  if (element) {
+    element.tabIndex = -1
+  }
+}
+
+function playCopyToastEntrance(element: HTMLDivElement | null) {
+  if (!element || window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) {
+    return
+  }
+  // Use Blueprint's bottom entrance without its sibling and exit transitions.
+  const animation = element.animate?.([
+    { transform: 'translateY(60px)' },
+    { transform: 'translateY(0px)' },
+  ], { duration: 300, easing: 'cubic-bezier(0.54, 1.12, 0.38, 1.11)', fill: 'backwards' })
+  return animation && (() => animation.cancel())
+}
+
 export type TerminalProps = {
   /** Complete `ws:` / `wss:` Challenge URL. Preferred over host/port. */
   url?: string
@@ -105,6 +140,33 @@ function shouldReleaseNativePaste(event: KeyboardEvent): boolean {
   return event.key === 'v' || event.key === 'V'
 }
 
+function getCopyShortcut(event: KeyboardEvent, isMac: boolean): 'ctrl-c' | 'copy-only' | undefined {
+  if (event.type !== 'keydown' || event.altKey || event.shiftKey || event.ctrlKey === event.metaKey) {
+    return
+  }
+  if (event.ctrlKey && event.key === 'Insert') {
+    return 'copy-only'
+  }
+  // Match xterm's sole-Ctrl ^C keyCode; logical c/C covers synthetic keyCode-0 events.
+  const isC = event.keyCode ? event.keyCode === 67 : event.key === 'c' || event.key === 'C'
+  if (isC) {
+    return event.ctrlKey ? 'ctrl-c' : isMac ? 'copy-only' : undefined
+  }
+}
+
+// Only an explicit boolean is a browser copy outcome; unsupported or throwing calls are no-result.
+function requestNativeCopy(): boolean | undefined {
+  if (typeof document.execCommand !== 'function') {
+    return undefined
+  }
+  try {
+    const result = document.execCommand('copy')
+    return typeof result === 'boolean' ? result : undefined
+  } catch {
+    return undefined
+  }
+}
+
 function renderLocalEcho(
   data: string,
   currentInputLength: number,
@@ -136,6 +198,65 @@ function renderLocalEcho(
 }
 
 type ConnectionStatus = 'connecting' | 'open' | 'closed'
+type CopyStatus = {
+  outcome: 'success' | 'failure'
+  nonce: number
+  dismiss: () => void
+}
+type CopySelection = {
+  bufferType: IBuffer['type']
+  startMarker: IMarker
+  endMarker?: IMarker
+  startColumn: number
+  endColumn: number
+  text: string
+}
+const COPY_SUCCESS_HINT_MS = 2000
+let copyToastStack: { element: HTMLDivElement, users: number } | undefined
+
+function CopyToast({ status, message }: { status: CopyStatus, message: string }) {
+  const [container, setContainer] = useState<HTMLDivElement | null>(null)
+  useLayoutEffect(() => {
+    if (!copyToastStack) {
+      const element = document.createElement('div')
+      element.className = `${Classes.TOAST_CONTAINER} ${Classes.TOAST_CONTAINER}-bottom ${Classes.TOAST_CONTAINER}-in-portal`
+      // The appended toast enters below its older siblings, not across their text.
+      element.style.flexDirection = 'column'
+      element.dataset.terminalCopyToastContainer = ''
+      document.body.appendChild(element)
+      copyToastStack = { element, users: 0 }
+    }
+    const stack = copyToastStack
+    stack.users++
+    setContainer(stack.element)
+    return () => {
+      if (--stack.users === 0) {
+        stack.element.remove()
+        copyToastStack = undefined
+      }
+    }
+  }, [])
+
+  const success = status.outcome === 'success'
+  return container && createPortal(
+    <CopyToastGate
+      key={status.nonce}
+      ref={playCopyToastEntrance}
+      onPointerDown={keepTerminalFocus}
+      onMouseDown={keepTerminalFocus}
+    >
+      <Toast
+        ref={removeToastTabStop}
+        intent={success ? Intent.SUCCESS : Intent.DANGER}
+        timeout={success ? COPY_SUCCESS_HINT_MS : 0}
+        isCloseButtonShown={false}
+        message={message}
+        onDismiss={status.dismiss}
+      />
+    </CopyToastGate>,
+    container,
+  )
+}
 
 export const Terminal: React.FC<TerminalViewProps> = ({
   url,
@@ -150,6 +271,8 @@ export const Terminal: React.FC<TerminalViewProps> = ({
   const { t } = useTranslation('translations', { keyPrefix: 'terminal' })
   const [reconnectNonce, setReconnectNonce] = useState(0)
   const [status, setStatus] = useState<ConnectionStatus>('connecting')
+  const [copyStatus, setCopyStatus] = useState<CopyStatus | null>(null)
+  const copyNonce = useRef(0)
   const scopeId = useId()
   const containerRef = useRef<HTMLDivElement>(null)
   const readRetainedTextRef = useRef<(() => string) | null>(null)
@@ -193,6 +316,7 @@ export const Terminal: React.FC<TerminalViewProps> = ({
     }
 
     setStatus('connecting')
+    setCopyStatus(null)
 
     const xterm = new XTerm({
       cursorBlink: true,
@@ -203,7 +327,24 @@ export const Terminal: React.FC<TerminalViewProps> = ({
     const fitAddon = new FitAddon()
     xterm.loadAddon(fitAddon)
     xterm.open(container)
+    const terminalElement = xterm.element!
+    // iPadOS in desktop mode also reports a Mac platform.
+    const hasMultiTouchScreen = navigator.maxTouchPoints > 1
+    const isMac = navigator.platform.startsWith('Mac') && !hasMultiTouchScreen
     let active = true
+    let copySelection: CopySelection | undefined
+    const releaseCopySelection = () => {
+      const selection = copySelection
+      copySelection = undefined
+      selection?.startMarker.dispose()
+      selection?.endMarker?.dispose()
+    }
+    const clearCopyStatus = () => {
+      if (copySelection) {
+        releaseCopySelection()
+        setCopyStatus(null)
+      }
+    }
     const readRetainedText = () => {
       if (!active) {
         return ''
@@ -220,12 +361,166 @@ export const Terminal: React.FC<TerminalViewProps> = ({
       getVisibleText: readRetainedText,
     })
 
+    const reportCopy = (text: string, succeeded: boolean) => {
+      const position = xterm.getSelectionPosition()
+      if (!position) {
+        clearCopyStatus()
+        return
+      }
+
+      releaseCopySelection()
+      const { start, end } = position
+      const buffer = xterm.buffer.active
+      const cursorRow = buffer.baseY + buffer.cursorY
+      // Markers follow retained lines when scrollback renumbers the range.
+      const selection: CopySelection = {
+        bufferType: buffer.type,
+        startMarker: xterm.registerMarker(start.y - cursorRow),
+        endMarker: end.y === start.y ? undefined : xterm.registerMarker(end.y - cursorRow),
+        startColumn: start.x,
+        endColumn: end.x,
+        text,
+      }
+      copySelection = selection
+      setCopyStatus({
+        outcome: succeeded ? 'success' : 'failure',
+        nonce: ++copyNonce.current,
+        dismiss: () => {
+          if (active && copySelection === selection) {
+            clearCopyStatus()
+          }
+        },
+      })
+    }
+
+    let callingKeyboardCopy = false
+    let nativeDefaultTimer: number | undefined
     xterm.attachCustomKeyEventHandler((event) => {
       if (shouldReleaseNativePaste(event)) {
         return false
       }
-      return true
+      const shortcut = getCopyShortcut(event, isMac)
+      if (!shortcut) {
+        return true
+      }
+      const text = xterm.hasSelection() ? xterm.getSelection() : ''
+      if (!text) {
+        if (shortcut === 'ctrl-c') {
+          return true
+        }
+        event.preventDefault()
+        return false
+      }
+
+      callingKeyboardCopy = true
+      const result = requestNativeCopy()
+      callingKeyboardCopy = false
+      if (result === undefined) {
+        // The key's native default may still dispatch copy after the keydown listener.
+        window.clearTimeout(nativeDefaultTimer)
+        nativeDefaultTimer = window.setTimeout(() => { nativeDefaultTimer = undefined })
+      } else {
+        event.preventDefault()
+        reportCopy(text, result)
+      }
+      return false
     })
+
+    const pendingNativeCopies = new WeakMap<ClipboardEvent, () => void>()
+    const observeNativeCopy = (event: ClipboardEvent) => {
+      const data = event.clipboardData
+      if (!data || callingKeyboardCopy || nativeDefaultTimer !== undefined
+        || !terminalElement.contains(container.ownerDocument.activeElement) || !xterm.hasSelection()) {
+        return
+      }
+      const text = xterm.getSelection()
+      if (!text) {
+        return
+      }
+
+      // Observe this event's write on the xterm root; matching pre-existing data does not count.
+      const original = Object.getOwnPropertyDescriptor(data, 'setData')
+      const { setData } = data
+      let wroteSelection = false
+      const observeWrite = function (this: DataTransfer, format: string, value: string) {
+        if (this !== data || event.currentTarget !== terminalElement || format !== 'text/plain') {
+          setData.call(this, format, value)
+          return
+        }
+        const textAlreadyMatches = data.getData(format) === text
+        const typesBefore = textAlreadyMatches ? data.types : undefined
+        const stableTypes = typesBefore !== undefined && typesBefore === data.types
+        setData.call(this, format, value)
+        // An effective equal-text write replaces the item and refreshes the frozen types array.
+        wroteSelection = value === text && (!textAlreadyMatches || (stableTypes && typesBefore !== data.types))
+      }
+      if (!Reflect.defineProperty(data, 'setData', { configurable: true, writable: true, value: observeWrite })) {
+        return
+      }
+      const restore = () => {
+        pendingNativeCopies.delete(event)
+        if (data.setData === observeWrite) {
+          if (original) {
+            Object.defineProperty(data, 'setData', original)
+          } else {
+            Reflect.deleteProperty(data, 'setData')
+          }
+        }
+      }
+      // Clean up even if propagation stops before xterm's bubble listener.
+      const restoreTimer = window.setTimeout(restore)
+      pendingNativeCopies.set(event, () => {
+        window.clearTimeout(restoreTimer)
+        restore()
+        if (active && wroteSelection && event.defaultPrevented && data.getData('text/plain') === text) {
+          reportCopy(text, true)
+        }
+      })
+    }
+    const afterXtermCopy = (event: ClipboardEvent) => pendingNativeCopies.get(event)?.()
+    terminalElement.addEventListener('copy', observeNativeCopy, true)
+    // Registered just after xterm's listener, before any later listeners on the root.
+    terminalElement.addEventListener('copy', afterXtermCopy)
+
+    const clearCopyStatusIfSelectionChanged = () => {
+      const selection = copySelection
+      if (!selection) {
+        return
+      }
+      const position = xterm.getSelectionPosition()
+      const { startMarker, endMarker = startMarker } = selection
+      if (
+        !position || xterm.buffer.active.type !== selection.bufferType
+        || startMarker.isDisposed || endMarker.isDisposed
+        || position.start.y !== startMarker.line || position.end.y !== endMarker.line
+        || position.start.x !== selection.startColumn || position.end.x !== selection.endColumn
+        || xterm.getSelection() !== selection.text
+      ) {
+        clearCopyStatus()
+      }
+    }
+    const copyStatusSubscriptions = [
+      // After a trim, xterm can report a change when the same retained cells are reselected.
+      xterm.onSelectionChange(clearCopyStatusIfSelectionChanged),
+      xterm.onWriteParsed(clearCopyStatusIfSelectionChanged),
+      xterm.onResize(clearCopyStatusIfSelectionChanged),
+    ]
+    const ownerWindow = container.ownerDocument.defaultView
+    let selectionGestureStarted = false
+    const beginSelectionGesture = (event: MouseEvent) => {
+      if (event.button === 0) {
+        selectionGestureStarted = true
+      }
+    }
+    const finishSelectionGesture = (event: MouseEvent) => {
+      if (event.button === 0 && selectionGestureStarted) {
+        selectionGestureStarted = false
+        clearCopyStatusIfSelectionChanged()
+      }
+    }
+    container.addEventListener('mousedown', beginSelectionGesture, true)
+    // Run after xterm's document mouseup, even for releases outside the terminal.
+    ownerWindow?.addEventListener('mouseup', finishSelectionGesture)
     let localEchoInputLength = 0
     const localEchoSubscription = localEcho
       ? xterm.onData((data) => {
@@ -292,6 +587,7 @@ export const Terminal: React.FC<TerminalViewProps> = ({
         return
       }
       xterm.options.disableStdin = true
+      clearCopyStatus()
       setStatus('closed')
     }
 
@@ -306,6 +602,13 @@ export const Terminal: React.FC<TerminalViewProps> = ({
         cancelAnimationFrame(fitFrame)
       }
       observer.disconnect()
+      window.clearTimeout(nativeDefaultTimer)
+      terminalElement.removeEventListener('copy', observeNativeCopy, true)
+      terminalElement.removeEventListener('copy', afterXtermCopy)
+      container.removeEventListener('mousedown', beginSelectionGesture, true)
+      ownerWindow?.removeEventListener('mouseup', finishSelectionGesture)
+      copyStatusSubscriptions.forEach((subscription) => subscription.dispose())
+      releaseCopySelection()
       localEchoSubscription?.dispose()
       attachAddon?.dispose()
       fitAddon.dispose()
@@ -339,6 +642,12 @@ export const Terminal: React.FC<TerminalViewProps> = ({
         <TerminalScope id={scopeId}>{t('downloadScope')}</TerminalScope>
       </TerminalActions>
       <div ref={containerRef} data-terminal-container id={id ?? 'terminal'} />
+      {copyStatus && (
+        <CopyToast
+          status={copyStatus}
+          message={t(copyStatus.outcome === 'success' ? 'copySuccessHint' : 'copyFailedHint')}
+        />
+      )}
       {status === 'closed' ? (
         <div role="status" aria-live="polite">
           <p>{t('disconnected')}</p>
