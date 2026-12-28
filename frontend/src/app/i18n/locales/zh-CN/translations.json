@@ -41,9 +41,17 @@
     "label": "实践导航",
     "categories": "实验分类",
     "labs": "实验",
+    "labsAndPages": "实践内容",
     "selectCategory": "选择实验分类",
     "loading": "正在加载实践导航",
     "error": "无法加载实践导航。"
+  },
+  "coursePages": {
+    "title": "页面",
+    "loading": "正在加载页面…",
+    "loadError": "无法加载此页面。",
+    "unavailable": "此处没有可用的页面。",
+    "retry": "重试"
   },
   "learning": {
     "title": "学习",

@@ -1,14 +1,11 @@
-import React from 'react'
+import React, { useMemo } from 'react'
 import { useQuery } from '@apollo/client/react'
 import {
   LabDocument,
   PracticesDocument,
 } from '../transport/generated/graphql'
 import { useApolloData } from './useApolloData'
-import {
-  LabDescription,
-  PracticeMenuCategory,
-} from './domain'
+import type { LabDescription, PracticeMenuCategory } from './domain'
 import { mapLabDescription, mapPracticeMenu } from './map'
 
 type LabQueryVars = {
@@ -18,13 +15,11 @@ type LabQueryVars = {
 }
 
 /** Load Practice menu categories as local domain types. */
-export const usePracticeMenu = (
-  language: string,
-  render: (categories: PracticeMenuCategory[]) => React.ReactElement
-): React.ReactElement =>
-  useApolloData(useQuery(PracticesDocument), (data) =>
-    render(mapPracticeMenu(data, language))
-  )
+export function usePracticeMenu(language: string, enabled: boolean) {
+  const { data, loading, error } = useQuery(PracticesDocument, { skip: !enabled })
+  const categories = useMemo<PracticeMenuCategory[]>(() => data ? mapPracticeMenu(data, language) : [], [data, language])
+  return { categories, loading, error: error !== undefined }
+}
 
 /** Load a Lab Description as a local domain type. */
 export const useLabDescription = (

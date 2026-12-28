@@ -1,5 +1,6 @@
 export { PracticePage } from './PracticePage'
 export { PracticeNavigation } from './PracticeNavigation'
+export { PracticeCatalogProvider } from './PracticeCatalog'
 export { Markdown } from './markdown/Markdown'
 export { validateLabMarkdown } from './markdown/validate'
 export { LAB_PATTERN, labPath } from './routes'

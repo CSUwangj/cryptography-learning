@@ -5,6 +5,9 @@ the checked-out source by default and mounts an operator-provided content direct
 read-only. The private infrastructure repository is only needed when operating the
 maintained course Host.
 
+To publish optional modules in Practice without rebuilding Public, see
+[Publish course pages in Practice](course-pages.md).
+
 ## Standalone example
 
 From a checkout, start the web tier with the synthetic fixture tracked here:

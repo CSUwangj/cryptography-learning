@@ -41,9 +41,17 @@
     "label": "Practice Navigation",
     "categories": "Lab categories",
     "labs": "Labs",
+    "labsAndPages": "Practice items",
     "selectCategory": "Select a Lab category",
     "loading": "Loading Practice Navigation",
     "error": "Unable to load Practice Navigation."
+  },
+  "coursePages": {
+    "title": "Page",
+    "loading": "Loading page…",
+    "loadError": "Unable to load this page.",
+    "unavailable": "This page is not available here.",
+    "retry": "Retry"
   },
   "learning": {
     "title": "Learning",

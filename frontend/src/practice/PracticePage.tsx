@@ -4,8 +4,10 @@ import { Card, H1 } from '@blueprintjs/core'
 import { Route, Switch } from 'react-router-dom'
 import styled from '@emotion/styled'
 import { Div, navbarHeight } from 'ui'
-import { LAB_PATTERN, LabRouteParams } from './routes'
+import { COURSE_PAGE_PATTERN, LAB_PATTERN, type LabRouteParams } from './routes'
+import { CoursePage } from './CoursePage'
 import { LabPage } from './LabPage'
+import { usePracticeCatalog } from './PracticeCatalog'
 import { PracticeBreadcrumb } from './PracticeBreadcrumb'
 
 const Container = styled.div`
@@ -63,15 +65,18 @@ const Welcome: React.FC = () => {
 
 export const PracticePage: React.FC = () => {
   const { t } = useTranslation()
+  const { courseTrail } = usePracticeCatalog()
+  const title = courseTrail?.join(' > ') ?? t('nav.practice')
   useEffect(() => {
-    const currentTitle = document.title
-    document.title = t('nav.practice')
-    return () => {document.title = currentTitle}
-  },[t] )
+    const previousTitle = document.title
+    document.title = title
+    return () => { document.title = previousTitle }
+  }, [title])
 
   return <Container>
     <ContentWrapper>
       <Switch>
+        <Route exact path={COURSE_PAGE_PATTERN} component={CoursePage} />
         <Route exact path={LAB_PATTERN} render={({ match }) => (
           <LabPage key={(match.params as LabRouteParams).lab} />
         )} />

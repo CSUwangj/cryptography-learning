@@ -38,7 +38,6 @@ const legacyImports = {
   'src/lesson_runtime/bitFlip.test.ts': ['../app/i18n'],
   'src/lesson_runtime/comparison.test.ts': ['../app/i18n'],
   'src/lesson_runtime/index.test.ts': ['../app/i18n'],
-  'src/practice/PracticeNavigation.tsx': ['../transport/generated/graphql'],
   'src/practice/map.test.ts': ['../transport/generated/graphql'],
   'src/terminal/Terminal.test.tsx': ['../app/i18n'],
   'src/terminal/browser/harness.tsx': ['../../app/i18n'],

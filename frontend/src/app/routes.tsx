@@ -5,9 +5,13 @@ import { LAB_PATTERN } from 'practice'
 import { COMPLETION_PATTERN } from 'completion_board'
 import { useTranslation } from 'react-i18next'
 
-export const Routes: React.FC = () => {
+function RouteLoading() {
   const { t } = useTranslation()
-  return <Suspense fallback={<div>{t('loading')}</div>}>
+  return <div>{t('loading')}</div>
+}
+
+export const Routes: React.FC = () => {
+  return <Suspense fallback={<RouteLoading />}>
     <Switch>
       <RoutePage path='/' page={import('./shell/Shell').then(m => ({ Page: m.Shell }))}>
         <Switch>

@@ -293,6 +293,60 @@ test.describe('Lab switch terminal disposal (#160)', () => {
     expect(download).not.toContain(b.connection.marker)
   })
 
+  test('disposes both Lab sockets when a course page opens in the same tab', async ({ page }) => {
+    await page.addInitScript(() => {
+      localStorage.setItem('i18nextLng', 'en-US')
+      document.addEventListener('DOMContentLoaded', () => { document.documentElement.dataset.testDocument = 'initial' })
+    })
+    await mockPracticeGraphQL(page)
+    await page.route('**/resources/course-pages/catalog.json', route => route.fulfill({ json: [
+      { id: 'notes', category: 'classical', titles: { 'en-US': 'Course notes', 'zh-CN': '课程笔记' }, module: 'v1/notes.js' },
+    ] }))
+    await page.route(url => url.pathname === '/resources/course-pages/v1/notes.js', route => route.fulfill({
+      contentType: 'text/javascript',
+      body: `export function render({ root }) {
+        root.textContent = 'Synthetic notes';
+        return { update() {}, destroy() { root.replaceChildren() } };
+      }`,
+    }))
+    const tracker = await trackEndpoints(page)
+    await page.goto('/practice/classical/lab-a')
+    await expect(page.getByRole('heading', { name: headings['lab-a'], exact: true })).toBeVisible()
+    const opened = [
+      await openEndpoint(page, labels.endpoint(0), tracker, labAEndpoints[0]),
+      await openEndpoint(page, labels.endpoint(1), tracker, labAEndpoints[1]),
+    ]
+    await expect(page.locator('[data-terminal-card]')).toHaveCount(2)
+    expect(opened.map(({ connection }) => connection.closed)).toEqual([false, false])
+    await page.evaluate(() => { document.documentElement.dataset.testDocument = 'kept' })
+    const documentRequests: string[] = []
+    page.on('request', request => {
+      if (request.isNavigationRequest()) documentRequests.push(request.url())
+    })
+
+    await page.locator('[data-practice-navigation] button').click()
+    const navigation = page.getByRole('dialog', { name: labels.practiceDialog, exact: true })
+    await navigation.getByRole('button', { name: 'Course notes', exact: true }).click()
+    await expect(page).toHaveURL('/practice/classical/pages/notes')
+    await expect(page.getByText('Synthetic notes', { exact: true })).toBeVisible()
+    await expect(page.locator('[data-terminal-card]')).toHaveCount(0)
+    await expect.poll(() => opened.every(({ connection }) => connection.closed)).toBe(true)
+
+    await navigateThroughPracticeNavigation(page, labels, 'lab-a')
+    await expect(page.locator('html')).toHaveAttribute('data-test-document', 'kept')
+    expect(documentRequests).toEqual([])
+    await expect(page.locator('[data-terminal-card]')).toHaveCount(0)
+    expect(tracker.connections).toHaveLength(2)
+    const reopened = await openEndpoint(page, labels.endpoint(0), tracker, labAEndpoints[0])
+    expect(tracker.connections).toHaveLength(3)
+    const download = await downloadCardText(page, reopened.card, labels.download)
+    expect(download).toContain(reopened.connection.marker)
+    for (const { connection } of opened) {
+      await expect(reopened.card.locator('.xterm-rows')).not.toContainText(connection.marker)
+      expect(download).not.toContain(connection.marker)
+    }
+  })
+
   test('creates a new B-owned terminal when distinct Labs share a host and port', async ({ page }) => {
     await page.addInitScript((language) => localStorage.setItem('i18nextLng', language), labels.locale)
     await mockPracticeGraphQL(page)
