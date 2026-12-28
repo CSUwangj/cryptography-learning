@@ -97,6 +97,7 @@ describe('Completion Records routes (#48)', () => {
     const table = await screen.findByRole('table')
     expect(await screen.findByRole('button', { name: 'Export CSV' })).toBeEnabled()
     expect(within(table).getByRole('rowheader', { name: 'alice' })).toBeInTheDocument()
+    expect(within(table).getByRole('columnheader', { name: 'User ID' })).toBeInTheDocument()
     expect(within(table).getByRole('columnheader', { name: 'affine' })).toBeInTheDocument()
     expect(within(table).getByRole('columnheader', { name: 'caesar' })).toBeInTheDocument()
     expect(within(table).getAllByLabelText('Recorded').length).toBeGreaterThan(0)
@@ -115,7 +116,7 @@ describe('Completion Records routes (#48)', () => {
       screen.getByText(/These records are unofficial/),
     ).toBeInTheDocument()
     const totals = screen.getByRole('group', { name: 'Completion Record totals' })
-    expect(within(totals).getByRole('group', { name: 'Students: 2' })).toBeInTheDocument()
+    expect(within(totals).getByRole('group', { name: 'Users: 2' })).toBeInTheDocument()
     expect(within(totals).getByRole('group', { name: 'Observed Labs: 2' })).toBeInTheDocument()
     expect(
       within(totals).getByRole('group', { name: 'Completion Records: 3' }),
@@ -257,11 +258,13 @@ describe('Completion Records routes (#48)', () => {
     expect(
       screen.getByText(/这些记录为非正式记录/),
     ).toBeInTheDocument()
+    const zhTable = await screen.findByRole('table')
+    expect(within(zhTable).getByRole('columnheader', { name: '用户 ID' })).toBeInTheDocument()
     const recordedMarker = (await screen.findAllByLabelText('已记录'))[0]
     recordedMarker.focus()
     expect(await screen.findByText(/^完成时间：/)).toBeInTheDocument()
     const totals = screen.getByRole('group', { name: '完成记录总计' })
-    expect(within(totals).getByRole('group', { name: '学生：2' })).toBeInTheDocument()
+    expect(within(totals).getByRole('group', { name: '用户：2' })).toBeInTheDocument()
     expect(within(totals).getByRole('group', { name: '已观察实验：2' })).toBeInTheDocument()
     expect(within(totals).getByRole('group', { name: '完成记录：3' })).toBeInTheDocument()
   })

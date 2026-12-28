@@ -6,7 +6,7 @@ const labId = process.env.COMPLETION_LAB ?? 'affine'
 const studentId = process.env.COMPLETION_STUDENT ?? '20260001'
 
 const disclaimer =
-  'These records are unofficial. Student IDs are self-asserted and unauthenticated.'
+  'These records are unofficial. User IDs are self-asserted and unauthenticated.'
 
 const forbiddenFieldPatterns = [
   /\bgrade\b/i,

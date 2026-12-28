@@ -70,15 +70,15 @@ test.describe('Completion Records Academic Register (#54)', () => {
     const after = await student.boundingBox()
     expect(after).not.toBeNull()
     if (before === null || after === null) {
-      throw new Error('Student ID geometry unavailable')
+      throw new Error('User ID geometry unavailable')
     }
     expect(Math.abs(before.x - after.x)).toBeLessThan(1)
 
-    const studentHeader = page.getByRole('columnheader', { name: 'Student ID' })
+    const studentHeader = page.getByRole('columnheader', { name: 'User ID' })
     const headerBox = await studentHeader.boundingBox()
     expect(headerBox).not.toBeNull()
     if (headerBox === null) {
-      throw new Error('Student ID header geometry unavailable')
+      throw new Error('User ID header geometry unavailable')
     }
     expect(after.x + after.width).toBeGreaterThanOrEqual(headerBox.x + headerBox.width)
     expect(await student.evaluate((element) => {

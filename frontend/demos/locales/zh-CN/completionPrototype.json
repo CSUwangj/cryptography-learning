@@ -1,0 +1,65 @@
+{
+  "summary": {
+    "disclaimer": "这些记录为非正式记录。用户 ID 由用户自行填写，未经验证。",
+    "userId": "用户 ID",
+    "users": "用户",
+    "total": "{{label}}总计：{{count}}"
+  },
+  "filter": {
+    "label": "按用户 ID 筛选",
+    "panelTitle": "用户筛选",
+    "activeAria": "当前筛选：{{value}}",
+    "allUsers": "全部用户",
+    "placeholder": "正则表达式",
+    "example": "示例：`{{search}}` 匹配 `{{idA}}` 和 `{{idB}}`；`{{anchored}}` 只匹配 `{{idA}}`。清空即可显示全部。",
+    "defaultLabel": "默认值：`{{value}}`",
+    "noDefault": "未配置部署默认值",
+    "clear": "清空",
+    "restoreDefault": "恢复默认",
+    "actionsLabel": "筛选操作",
+    "show": "展开筛选",
+    "hide": "收起筛选",
+    "showing": "显示 {{visible}} / {{total}} 名用户",
+    "invalid": "正则表达式无效。请修正或清空后更新结果。",
+    "invalidInitial": "正则表达式无效。请修正或清空后查看记录。",
+    "invalidBadge": "表达式无效",
+    "invalidPlaceholder": "在表达式有效之前，完成记录不会显示。",
+    "noMatches": "没有用户匹配当前筛选条件。",
+    "lastValidEmpty": "上次有效筛选没有匹配到用户。"
+  },
+  "highlight": {
+    "legend": "带标记的单元格表示当前显示用户中各实验最早记录的完成时间。",
+    "earliestAria": "{{label}} — 该实验最早完成",
+    "controlLabel": "首个完成高亮",
+    "options": {
+      "none": {
+        "name": "不显示首个完成"
+      },
+      "you-plain-1": {
+        "name": "静线内框"
+      },
+      "astra-plain-2": {
+        "name": "金色短划"
+      },
+      "astra-plain-3": {
+        "name": "折页角"
+      },
+      "astra-ornate-2": {
+        "name": "放射金印"
+      },
+      "astra-ornate-3": {
+        "name": "月桂双枝"
+      },
+      "sol-ornate-1": {
+        "name": "描金角框"
+      }
+    }
+  },
+  "prototype": {
+    "title": "完成记录界面原型",
+    "previous": "上一个高亮选项",
+    "next": "下一个高亮选项",
+    "activeMeta": "{{index}} / {{total}}",
+    "keyboardHint": "原型辅助：← / → 切换样式（输入时不生效）；页面标题旁的选择器供用户使用。"
+  }
+}

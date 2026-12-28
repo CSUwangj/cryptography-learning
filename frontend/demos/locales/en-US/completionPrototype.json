@@ -1,0 +1,65 @@
+{
+  "summary": {
+    "disclaimer": "These records are unofficial. User IDs are self-asserted and unauthenticated.",
+    "userId": "User ID",
+    "users": "Users",
+    "total": "Total {{label}}: {{count}}"
+  },
+  "filter": {
+    "label": "Filter by User ID",
+    "panelTitle": "User filter",
+    "activeAria": "Active filter: {{value}}",
+    "allUsers": "All users",
+    "placeholder": "Regular expression",
+    "example": "Example: `{{search}}` matches `{{idA}}` and `{{idB}}`; `{{anchored}}` matches only `{{idA}}`. Clearing shows everyone.",
+    "defaultLabel": "Default: `{{value}}`",
+    "noDefault": "No deployment default",
+    "clear": "Clear",
+    "restoreDefault": "Restore default",
+    "actionsLabel": "Filter actions",
+    "show": "Show filter",
+    "hide": "Hide filter",
+    "showing": "Showing {{visible}} of {{total}} users",
+    "invalid": "Invalid regular expression. Fix or clear it to update the results.",
+    "invalidInitial": "Invalid regular expression. Fix or clear it to view records.",
+    "invalidBadge": "Invalid expression",
+    "invalidPlaceholder": "Completion Records are hidden until the expression is valid.",
+    "noMatches": "No users match the current filter.",
+    "lastValidEmpty": "The last valid filter matched no users."
+  },
+  "highlight": {
+    "legend": "Highlighted cells mark the earliest recorded completion in each Lab for the displayed users.",
+    "earliestAria": "{{label}} — earliest completion in this Lab",
+    "controlLabel": "Earliest highlight",
+    "options": {
+      "none": {
+        "name": "Hide earliest completion"
+      },
+      "you-plain-1": {
+        "name": "Quiet Inset"
+      },
+      "astra-plain-2": {
+        "name": "Gold Underline"
+      },
+      "astra-plain-3": {
+        "name": "Folded Corner"
+      },
+      "astra-ornate-2": {
+        "name": "Sunburst Seal"
+      },
+      "astra-ornate-3": {
+        "name": "Laurel Sprigs"
+      },
+      "sol-ornate-1": {
+        "name": "Gilt Bracket Frame"
+      }
+    }
+  },
+  "prototype": {
+    "title": "Completion Records prototype",
+    "previous": "Previous highlight option",
+    "next": "Next highlight option",
+    "activeMeta": "{{index}} / {{total}}",
+    "keyboardHint": "Prototype helper: ← / → cycles styles (not while typing). The picker next to the page title is the user control."
+  }
+}
