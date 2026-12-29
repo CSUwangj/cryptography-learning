@@ -8,7 +8,7 @@ copy it as a starting point for a different primitive, not as a second registrat
 To use an existing primitive, start with the
 [registered public Operations](#registered-public-operations) below.
 
-[Lesson migration](MIGRATION-v2.md) covers v1/v2 authoring and coexistence.
+[Lesson migration](MIGRATION-v2.md) covers v2 authoring and v1 retirement.
 [ADR 0006](adr/0006-generic-semantic-trace-rendering.md) defines shared semantic
 presentation; [ADR 0008](adr/0008-generic-rendering-by-structural-family.md) records
 the implemented v2 family and its limits.
@@ -226,10 +226,10 @@ contract when integrating an operation.
 - Replace the test's literal expected values, lineage and invalid cases. Run the
   focused test, primitive-label coverage and typecheck with the pinned installation.
   Add boundary/projection/width cases relevant to the primitive; do not assume a
-  successful example proves every width or v1 presentation.
+  successful example proves every width or a retired v1 presentation.
 - Update the registered-public-Operation index below when adding an identity. Keep
-  private Lessons in the private content repository. No automatic conversion,
-  private-content migration or v1 retirement follows from registration.
+  private Lessons in the private content repository. Registration does not add an
+  automatic converter or restore retired v1 declarations.
 
 ## Registered public Operations
 

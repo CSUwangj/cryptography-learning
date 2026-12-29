@@ -95,13 +95,13 @@
         "missing-step-result": "引用的步骤结果不可用。",
         "missing-text": "语言文件缺少引用的文本。",
         "unknown-field": "包含不支持的字段。",
-        "unsupported-version": "不支持的课程版本。",
+        "unsupported-version": "不支持的课程版本。请使用版本 2 或省略版本字段。",
+        "unsupported-version-v1": "课程版本 v1 已停用。请参阅 docs/MIGRATION-v2.md 迁移到版本 2。",
         "visualizer-unavailable": "可视化比较不可用。",
         "yaml-restriction": "YAML 使用了不支持的功能。",
         "yaml-syntax": "YAML 文档无效。",
-        "v2-feature-in-v1": "此功能需要课程版本 2。",
-        "v1-feature-in-v2": "此功能需要课程版本 1。",
-        "v2-unsupported": "课程版本 2 不支持此功能。",
+        "v1-feature-in-v2": "此功能已随课程版本 v1 停用。请参阅 docs/MIGRATION-v2.md 了解版本 2 的可用写法。",
+        "v2-unsupported": "不支持此功能。",
         "unknown-constant": "引用的常量未声明。",
         "invalid-constant-use": "表常量只能用作运算参数。",
         "unsafe-markdown": "课程正文格式有误。"
@@ -148,9 +148,7 @@
       },
       "comparison": {
         "incompatible-structure": "两次执行的图或轨迹结构不兼容。",
-        "incompatible-trace-level": "比较需要一致的轨迹级别。",
-        "incompatible-value": "检查点的值无法比较。",
-        "v2-unsupported": "版本 2 的图不支持比较。"
+        "incompatible-value": "检查点的值无法比较。"
       },
       "execution": {
         "input-limit": "执行输入超出允许大小。",

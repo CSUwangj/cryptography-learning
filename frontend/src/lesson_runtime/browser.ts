@@ -67,7 +67,6 @@ export const lessonDiagnosticCodes: ReadonlySet<string> = new Set([
   'cipher.invalid-substitution-key',
   'cipher.invalid-vigenere-key',
   'cipher.unmapped-symbol',
-  'lesson.v2-feature-in-v1',
   'lesson.v1-feature-in-v2',
   'lesson.v2-unsupported',
   'lesson.invalid-overlay-kind',
@@ -94,9 +93,7 @@ export const lessonDiagnosticCodes: ReadonlySet<string> = new Set([
   'cipher.invalid-mapping',
   'cipher.transposition-short-input',
   'comparison.incompatible-structure',
-  'comparison.incompatible-trace-level',
   'comparison.incompatible-value',
-  'comparison.v2-unsupported',
   'execution.input-limit',
   'execution.invalid-input',
   'execution.invalid-limit',
@@ -126,7 +123,6 @@ export const lessonDiagnosticCodes: ReadonlySet<string> = new Set([
   'spn.invalid-permutation',
   'spn.invalid-round-count',
   'spn.invalid-s-box',
-  'trace.unsupported-level',
   'duplicate-alphabet-mapping',
   'duplicate-alphabet-symbol',
   'duplicate-node-id',
@@ -310,14 +306,12 @@ export class BrowserLessonSession {
     const type = this.lesson.inputs[input]?.type
     if (!option || type?.family !== 'bits' || typeof type.size !== 'number' || !Number.isSafeInteger(bit) || bit < 0 || bit >= type.size
       || typeof this.inputs[input] === 'string') {
-      if (Object.values(this.lesson.graphs).some(({ graph }) => graph.schema === 2)) {
-        this.generation += 1
-        this.worker.cancel()
-        this.invalidateSnapshots(input)
-        for (const item of step?.bitFlip ?? []) {
-          this.invalidBitFlipInputs.add(item.changed)
-          this.invalidateSnapshots(item.changed)
-        }
+      this.generation += 1
+      this.worker.cancel()
+      this.invalidateSnapshots(input)
+      for (const item of step?.bitFlip ?? []) {
+        this.invalidBitFlipInputs.add(item.changed)
+        this.invalidateSnapshots(item.changed)
       }
       return { ok: false, diagnostics: [diagnostic('lesson.invalid-input', this.t('learning.runtime.bitFlipSelection', { lng: 'en-US' }), `steps.${stepId}.bit_flip`)] }
     }
@@ -330,7 +324,6 @@ export class BrowserLessonSession {
   }
 
   private refreshBitFlips(): void {
-    const v2 = Object.values(this.lesson.graphs).some(({ graph }) => graph.schema === 2)
     for (const step of this.lesson.steps) {
       const selection = this.bitFlips[step.id]
       if (!selection) continue
@@ -340,7 +333,7 @@ export class BrowserLessonSession {
           : deriveBitFlip(source, option.input === selection.input ? selection.bit : undefined)
         const previous = this.inputs[option.changed]
         this.inputs[option.changed] = changed
-        if (!v2 || typeof previous === 'string' || typeof changed === 'string' || !equalCryptoValues(previous, changed)) {
+        if (typeof previous === 'string' || typeof changed === 'string' || !equalCryptoValues(previous, changed)) {
           this.invalidateSnapshots(option.changed)
         }
       }
@@ -354,7 +347,7 @@ export class BrowserLessonSession {
       const compare = step.visualizer?.compare
       const references = compare ? Object.values(compare.bindings).flatMap((binding) => [binding.baseline, binding.changed])
         : Object.values(step.execute?.bindings ?? {})
-      if (step.id === owner || (input !== undefined && compare && this.lesson.graphs[compare.graph].graph.schema !== 2)
+      if (step.id === owner
         || compare?.keyChange && affected.has(compare.keyChange)
         || references.some((binding) => ('input' in binding && binding.input === input) || ('step' in binding && affected.has(binding.step)))) {
         affected.add(step.id)
@@ -442,7 +435,7 @@ export class BrowserLessonSession {
   private executionPrerequisite(id: string, owner: CompiledLesson['steps'][number], forOperand = false) {
     if (id === owner.id) return undefined
     const step = this.lesson.steps.find((candidate) => candidate.id === id)
-    if (!step?.execute || !this.awaitsExecution(step, true) || this.lesson.graphs[step.execute.graph].graph.schema !== 2) return undefined
+    if (!step?.execute || !this.awaitsExecution(step, true)) return undefined
     return this.invalidatedByClassicalEdit.has(id) || (forOperand
       && (owner.classicalEdit || step.classicalEdit || this.invalidatedByClassicalEdit.has(owner.id))) ? step : undefined
   }
@@ -719,7 +712,7 @@ export class BrowserLessonSession {
     const invalidDraft = validateDraft()
     if (invalidDraft) return invalidDraft
     for (const [targetPort, binding] of missing) {
-      if ('step' in binding && graph.graph.schema === 2) {
+      if ('step' in binding) {
         const prerequisite = this.executionPrerequisite(binding.step, owner, true)
         if (prerequisite) {
           const restored = await this.restorePrerequisite(prerequisite, owner, generation)

@@ -125,22 +125,11 @@ export type AuthoredGraph = {
   outputs: readonly AuthoredInput[]
   alphabetMappings?: readonly AlphabetMapping[]
   subgraphs?: Readonly<Record<string, AuthoredSubgraph>>
-  traceLevel?: TraceLevel
   schema?: 2
 }
 
-export type TraceCheckpoint = {
-  readonly path: string
-  readonly stage: 'output'
-  readonly summary: string
-}
-
-export type TraceLevel = 'summary' | 'round' | 'detail'
-export type TraceStage = 'input' | 'round-key' | 'key-mix' | 'substitute' | 'permute' | 'output' | 'rot-word' | 'sub-word' | 'rcon' | 'word-xor' | 'transposition'
-  | 'add-round-key' | 'sub-bytes' | 'inv-sub-bytes' | 'shift-rows' | 'inv-shift-rows' | 'mix-columns' | 'inv-mix-columns'
+export type TraceLevel = 'detail'
 export type TraceOperation = {
-  readonly sBox?: readonly number[]
-  readonly permutation?: readonly number[]
   readonly grid?: { readonly rows: readonly (readonly (string | null)[])[], readonly inputPositions: readonly (readonly (number | null)[])[], readonly writeOrder: readonly number[], readonly readOrder: readonly number[] }
 }
 
@@ -148,15 +137,12 @@ export type TraceEvent = {
   readonly path: string
   readonly level: TraceLevel
   readonly round?: number
-  readonly stage?: TraceStage
   readonly operation?: TraceOperation
   readonly primitive?: string
   readonly parameters?: Readonly<Record<string, unknown>>
   readonly role?: 'state' | 'round-key'
   readonly iteration?: number
   readonly unit?: number
-  /** Key-schedule word index for internal word-sized events; such events are metadata, not student-facing rows. */
-  readonly word?: number
   readonly value?: CryptoValue
 }
 
@@ -166,7 +152,7 @@ export type SerializedTraceEvent = Omit<TraceEvent, 'value'> & {
 
 export type ExecutionSnapshot = {
   readonly outputs: Readonly<Record<string, CryptoValue>>
-  readonly trace: readonly (TraceCheckpoint | TraceEvent)[]
+  readonly trace: readonly TraceEvent[]
   readonly warnings?: readonly Diagnostic[]
 }
 
@@ -212,7 +198,7 @@ export type WorkerExecutionSnapshot = ExecutionSnapshot & {
   readonly traceStatus: TraceStatus
 }
 
-type ComparisonCheckpointIdentity = Pick<TraceEvent, 'path' | 'round' | 'stage' | 'operation' | 'primitive' | 'role' | 'iteration' | 'unit'>
+type ComparisonCheckpointIdentity = Pick<TraceEvent, 'path' | 'round' | 'operation' | 'primitive' | 'role' | 'iteration' | 'unit'>
 
 type CompleteAvalancheCheckpoint = ComparisonCheckpointIdentity & {
   readonly complete: true
@@ -232,7 +218,7 @@ type AvalancheGap = ComparisonCheckpointIdentity & {
 export type AvalancheCheckpoint = CompleteAvalancheCheckpoint | AvalancheGap
 
 export type AvalancheComparison = {
-  readonly traceLevel: TraceLevel
+  readonly traceLevel: 'detail'
   readonly checkpoints: readonly AvalancheCheckpoint[]
   readonly executions: {
     readonly baseline: WorkerExecutionSnapshot
@@ -349,7 +335,6 @@ type BoundOperation = {
   traceParameters: Readonly<Record<string, unknown>>
   sourceType?: PortType
   sourceValue?: CryptoValue
-  legacyTraceOperation?: TraceOperation
   inferOutputTypes?: (inputTypes: Readonly<Record<string, PortType>>, node?: AuthoredNode) => Result<Readonly<Record<string, PortType>>>
   lineage?: (inputTypes: Readonly<Record<string, PortType>>) => LineageDeclaration
   execute: (inputs: Record<string, CryptoValue>, mappings: ReadonlyMap<string, AlphabetMapping>, sourceValue?: CryptoValue) => Record<string, CryptoValue>
@@ -368,12 +353,6 @@ const registerOperation = (operation: OperationDefinition<keyof OperationParamet
         return {
           parameters: captured,
           traceParameters: structuredClone(node.traceParameters ?? captured),
-          ...(['spn.substitute@1', 'core.substitute-nibbles@1', 'core.substitute-bytes@1'].includes(operation.manifest.identity) && Array.isArray((typed as OperationParameters['spn.substitute@1'] | OperationParameters['core.substitute-nibbles@1'] | OperationParameters['core.substitute-bytes@1']).sBox) ? {
-            legacyTraceOperation: { sBox: [...(typed as OperationParameters['spn.substitute@1'] | OperationParameters['core.substitute-nibbles@1'] | OperationParameters['core.substitute-bytes@1']).sBox] },
-          } : {}),
-          ...(['spn.permute@1', 'spn.permute-gather@1', 'core.permute-bytes@1'].includes(operation.manifest.identity) && Array.isArray((typed as OperationParameters['spn.permute@1'] | OperationParameters['spn.permute-gather@1'] | OperationParameters['core.permute-bytes@1']).permutation) ? {
-            legacyTraceOperation: { permutation: [...(typed as OperationParameters['spn.permute@1'] | OperationParameters['spn.permute-gather@1'] | OperationParameters['core.permute-bytes@1']).permutation] },
-          } : {}),
           ...(operation.manifest.identity === 'core.source@1' ? {
             sourceType: (typed as OperationParameters['core.source@1']).type,
             sourceValue: (typed as OperationParameters['core.source@1']).value,
@@ -394,9 +373,9 @@ const registerOperation = (operation: OperationDefinition<keyof OperationParamet
 
 export type CompiledGraph = {
   readonly graph: AuthoredGraph
-  readonly schema?: 2
-  readonly outputTypes?: Readonly<Record<string, PortType>>
-  readonly lineage?: readonly LineageEdge[]
+  readonly schema: 2
+  readonly outputTypes: Readonly<Record<string, PortType>>
+  readonly lineage: readonly LineageEdge[]
   readonly outputAliases?: Readonly<Record<string, string>>
   execute: (inputs?: Record<string, CryptoValue>) => Result<ExecutionSnapshot>
 }
@@ -410,8 +389,6 @@ export type LineageEdge = {
 
 const traceStatuses = new WeakMap<ExecutionSnapshot, TraceStatus>()
 const structureSignatures = new WeakMap<WorkerExecutionSnapshot, string>()
-const relativeTracePaths = new WeakMap<WorkerExecutionSnapshot, ReadonlyMap<string, string>>()
-const ambiguousRepeatIdentities = new WeakMap<WorkerExecutionSnapshot, boolean>()
 
 const structuralParameter = (value: unknown): unknown => {
   if (isCryptoValue(value)) return { type: value.type }
@@ -455,7 +432,7 @@ const structuralNodeSignatures = (graph: AuthoredGraph): ReadonlyMap<string, str
         .sort(([left], [right]) => left.localeCompare(right))
         .map(([name, input]) => ({
           name, port: input.port, source: intern(nodeSignature(input.node)),
-          ...(graph.schema === 2 ? { bits: input.bits } : {}),
+          bits: input.bits,
         })),
     })
     visiting.delete(id)
@@ -467,88 +444,14 @@ const structuralNodeSignatures = (graph: AuthoredGraph): ReadonlyMap<string, str
 }
 
 const structuralSignature = (graph: AuthoredGraph): string => {
-  // Stable declared v2 IDs make interning independent of branch encounter order.
-  const signatures = structuralNodeSignatures(graph.schema === 2
-    ? { ...graph, nodes: [...graph.nodes].sort((left, right) => left.id.localeCompare(right.id)) }
-    : graph)
+  // Stable declared IDs make interning independent of branch encounter order.
+  const signatures = structuralNodeSignatures({ ...graph, nodes: [...graph.nodes].sort((left, right) => left.id.localeCompare(right.id)) })
   const nodeSignature = (id: string): string => signatures.get(id) ?? `unresolved:${id}`
   const output = (value: AuthoredInput) => ({ port: value.port, source: nodeSignature(value.node) })
   return JSON.stringify({
     nodes: graph.nodes.map((node) => nodeSignature(node.id)).sort(),
     outputs: graph.outputs.map(output).sort((left, right) => JSON.stringify(left).localeCompare(JSON.stringify(right))),
   })
-}
-
-type RepeatIdentities = {
-  readonly identities: ReadonlyMap<string, string>
-  readonly ambiguous: boolean
-}
-
-const repeatIdentities = (graph: AuthoredGraph): RepeatIdentities => {
-  const upstream = structuralNodeSignatures(graph)
-  const consumers = new Map<string, Array<{ readonly node: AuthoredNode, readonly port: string }>>()
-  for (const node of graph.nodes) {
-    for (const [port, input] of Object.entries(node.inputs ?? {})) {
-      consumers.set(input.node, [...(consumers.get(input.node) ?? []), { node, port }])
-    }
-  }
-  const outputContext = (id: string, visited = new Set<string>()): readonly unknown[] => {
-    if (visited.has(id)) return []
-    const next = new Set(visited).add(id)
-    const outputs = graph.outputs.flatMap((output, position) =>
-      output.node === id ? [{ output: position, port: output.port }] : [],
-    )
-    const downstream = (consumers.get(id) ?? []).flatMap(({ node, port }) =>
-      outputContext(node.id, next).map((output) => ({ input: port, output })),
-    )
-    return [...outputs, ...downstream].sort((left, right) => JSON.stringify(left).localeCompare(JSON.stringify(right)))
-  }
-  const subgraphSignature = (subgraph: AuthoredSubgraph | undefined): unknown => subgraph && ({
-    inputs: [...subgraph.inputs].map(structuralParameter).sort((left, right) => JSON.stringify(left).localeCompare(JSON.stringify(right))),
-    outputs: [...subgraph.outputs].map(structuralParameter).sort((left, right) => JSON.stringify(left).localeCompare(JSON.stringify(right))),
-    nodes: subgraph.nodes.map((node) => ({
-      operation: node.operation,
-      parameters: structuralParameter(node.parameters),
-      inputs: Object.entries(node.inputs ?? {}).sort(([left], [right]) => left.localeCompare(right)),
-    })).sort((left, right) => JSON.stringify(left).localeCompare(JSON.stringify(right))),
-  })
-  const groups = new Map<string, AuthoredNode[]>()
-  for (const node of graph.nodes) {
-    if (!node.repeat) continue
-    const descriptor = JSON.stringify({
-      count: node.repeat.count,
-      subgraph: subgraphSignature(graph.subgraphs?.[node.repeat.subgraph]),
-      inputs: Object.entries(node.inputs ?? {})
-        .sort(([left], [right]) => left.localeCompare(right))
-        .map(([name, input]) => ({ name, port: input.port, source: upstream.get(input.node) ?? `unresolved:${input.node}` })),
-    })
-    groups.set(descriptor, [...(groups.get(descriptor) ?? []), node])
-  }
-  const identities = new Map<string, string>()
-  let ambiguous = false
-  for (const [index, descriptor] of [...groups.keys()].sort().entries()) {
-    const contexts = new Map<string, AuthoredNode[]>()
-    for (const node of groups.get(descriptor)!) {
-      const context = JSON.stringify(outputContext(node.id))
-      contexts.set(context, [...(contexts.get(context) ?? []), node])
-    }
-    for (const [position, context] of [...contexts.keys()].sort().entries()) {
-      const nodes = contexts.get(context)!
-      if (nodes.length > 1) {
-        ambiguous = true
-      } else {
-        identities.set(nodes[0].id, `repeat.${index}.${position}`)
-      }
-    }
-  }
-  return { identities, ambiguous }
-}
-
-const relativeTracePath = (path: string, repeats: RepeatIdentities): string => {
-  const match = /^(.*)\.(\d+)\/(.+)$/.exec(path)
-  if (!match) return path
-  const identity = repeats.identities.get(match[1])
-  return identity ? `${identity}.${match[2]}/${match[3]}` : path
 }
 
 const projectBits = (value: BitsValue, start: number, length: number): BitsValue => {
@@ -700,12 +603,12 @@ export const operationManifests: readonly OperationManifest[] = [...operations.v
 const spnSBox = [0xe, 0x4, 0xd, 0x1, 0x2, 0xf, 0xb, 0x8, 0x3, 0xa, 0x6, 0xc, 0x5, 0x9, 0x0, 0x7]
 
 export const teachingSpnGraph: AuthoredGraph = {
+  schema: 2,
   nodes: [
     { id: 'state', operation: 'core.source@1', parameters: { type: { family: 'bits', size: 16 }, value: bits(16, Uint8Array.of(0x12, 0x34)) } },
     { id: 'round', repeat: { subgraph: 'round', count: 2 }, inputs: { permute: { node: 'state', port: 'value' } } },
   ],
   outputs: [{ node: 'round', port: 'permute' }],
-  traceLevel: 'detail',
   subgraphs: {
     round: {
       inputs: [{ name: 'permute', type: { family: 'bits', size: 16 } }],
@@ -770,7 +673,7 @@ export const aesKeyExpansionGraph = (keySize: 128 | 192 | 256): AuthoredGraph =>
     })
     outputs.push({ node: `round-key-${round}`, port: 'value' })
   }
-  return { nodes, outputs, traceLevel: 'detail' }
+  return { schema: 2, nodes, outputs }
 }
 
 /**
@@ -801,7 +704,7 @@ export const aesCipherGraph = (keySize: 128 | 192 | 256 = 128): AuthoredGraph =>
     nodes.push({ id: `cipher-${round}-add-round-key`, operation: 'core.xor@1', inputs: { left: { node: mixed, port: 'value' }, right: { node: `round-key-${round}`, port: 'value' } } })
     previous = `cipher-${round}-add-round-key`
   }
-  return { nodes, outputs: [{ node: previous, port: 'value' }], traceLevel: 'detail' }
+  return { schema: 2, nodes, outputs: [{ node: previous, port: 'value' }] }
 }
 
 /**
@@ -826,7 +729,7 @@ export const aesInverseCipherGraph = (keySize: 128 | 192 | 256 = 128): AuthoredG
       previous = `cipher-${round}-inv-mix-columns`
     }
   }
-  return { nodes, outputs: [{ node: previous, port: 'value' }], traceLevel: 'detail' }
+  return { schema: 2, nodes, outputs: [{ node: previous, port: 'value' }] }
 }
 
 type ProjectionCheck = {
@@ -947,11 +850,7 @@ export const compile = (graph: AuthoredGraph): Result<CompiledGraph> => {
   const diagnostics: Diagnostic[] = []
   let resolvedOutputTypes: Readonly<Record<string, PortType>> = {}
   let resolvedLineage: readonly LineageEdge[] = []
-  const isV2 = graph.schema === 2
-  if (isV2 && graph.traceLevel !== undefined) diagnostics.push(diagnostic('lesson.v1-feature-in-v2', 'Trace levels are a v1-only feature.', 'traceLevel'))
-  if (graph.traceLevel !== undefined && !['summary', 'round', 'detail'].includes(graph.traceLevel)) {
-    diagnostics.push(diagnostic('trace.unsupported-level', 'Trace level is not supported.', 'traceLevel'))
-  }
+  if ('traceLevel' in graph && graph.traceLevel !== undefined) diagnostics.push(diagnostic('lesson.v1-feature-in-v2', 'Graph traceLevel was retired with Lesson schema v1; see docs/MIGRATION-v2.md.', 'traceLevel'))
   const expanded = expandGraph(graph, diagnostics)
   const compiledGraph = structuredClone(expanded.graph)
   const nodes = new Map<string, AuthoredNode>()
@@ -972,7 +871,7 @@ export const compile = (graph: AuthoredGraph): Result<CompiledGraph> => {
     if (!operation) diagnostics.push(diagnostic('unknown-operation', 'Operation is not registered.', `${node.id}.operation`, node, { operation: node.operation ?? null }))
     else {
       resolved.set(node.id, operation)
-      if (isV2 && operation.manifest.outputs.length !== 1) {
+      if (operation.manifest.outputs.length !== 1) {
         diagnostics.push(diagnostic('graph.single-output-required', 'V2 operations must declare exactly one output port.', `${node.id}.operation`, node))
       }
     }
@@ -996,7 +895,6 @@ export const compile = (graph: AuthoredGraph): Result<CompiledGraph> => {
         diagnostics.push(diagnostic('invalid-parameter', 'Alphabet symbol is not in declared mapping.', `${node.id}.parameters.value`, node))
       }
     }
-    const bindings = new Map<string, number>()
     for (const port of operation.manifest.inputs) {
       const input = node.inputs?.[port.name]
       if (!input) {
@@ -1009,31 +907,6 @@ export const compile = (graph: AuthoredGraph): Result<CompiledGraph> => {
       if (!upstreamPort) {
         diagnostics.push(diagnostic('unknown-input-port', 'Input references an unknown output port.', `${node.id}.inputs.${port.name}`, node))
         continue
-      }
-      if (isV2) continue
-      const outputTypeParameter = upstreamOperation?.manifest.outputTypeParameter
-      const forwardedInput = upstreamOperation?.manifest.identity === 'core.xor@1'
-        ? upstream?.inputs?.left
-        : upstreamOperation?.manifest.identity === 'core.output@1'
-          ? upstream?.inputs?.value
-          : upstreamOperation?.manifest.identity === 'classical.caesar@1' || upstreamOperation?.manifest.identity === 'classical.affine@1'
-            || upstreamOperation?.manifest.identity === 'classical.substitution@1' || upstreamOperation?.manifest.identity === 'classical.vigenere@1'
-            ? upstream?.inputs?.text
-            : undefined
-      const forwardedSource = forwardedInput && nodes.get(forwardedInput.node)
-      const forwardedOperation = forwardedSource && resolved.get(forwardedSource.id)
-      const forwardedSourceType = forwardedSource?.parameters?.type
-      const forwardedPort = forwardedOperation?.manifest.outputs.find((candidate) => candidate.name === forwardedInput?.port)
-      const inferredForwardedType = forwardedOperation?.manifest.identity === 'core.source@1' && isPortType(forwardedSourceType)
-        ? forwardedSourceType
-        : forwardedPort?.type
-      const upstreamType = inferredForwardedType
-        ? inferredForwardedType
-        : outputTypeParameter && isPortType(upstream?.parameters?.[outputTypeParameter])
-          ? upstream.parameters[outputTypeParameter]
-          : upstreamPort.type
-      if (!typeMatches(port.type, upstreamType, bindings)) {
-        diagnostics.push(diagnostic('incompatible-port-type', `Expected ${typeText(port.type)} input.`, `${node.id}.inputs.${port.name}`, node, { expected: typeText(port.type), actual: typeText(upstreamType) }))
       }
     }
   }
@@ -1059,7 +932,7 @@ export const compile = (graph: AuthoredGraph): Result<CompiledGraph> => {
       diagnostics.push(diagnostic('unknown-output-port', 'Graph output references an unknown port.', `outputs.${result.node}.${result.port}`))
     }
   }
-  if (isV2 && !diagnostics.length) {
+  if (!diagnostics.length) {
     const outputTypes = new Map<string, PortType>()
     for (const id of order) {
       const node = nodes.get(id)!
@@ -1186,16 +1059,17 @@ export const compile = (graph: AuthoredGraph): Result<CompiledGraph> => {
     ok: true,
     value: {
       graph: compiledGraph,
-      ...(isV2 ? { schema: 2 as const } : {}),
-      ...(isV2 ? { outputTypes: resolvedOutputTypes, lineage: resolvedLineage } : {}),
+      schema: 2,
+      outputTypes: resolvedOutputTypes,
+      lineage: resolvedLineage,
       execute(executionInputs = {}, traceLimits?: TraceCollectionLimits) {
         const values = new Map<string, Record<string, CryptoValue>>()
-        const trace: (TraceCheckpoint | TraceEvent)[] = []
+        const trace: TraceEvent[] = []
         const warnings: Diagnostic[] = []
         let traceBytes = 0
         let droppedTraceEvents = 0
         let retainingTrace = true
-        const appendTrace = (event: TraceCheckpoint | TraceEvent): void => {
+        const appendTrace = (event: TraceEvent): void => {
           const bytes = traceEventBytes(event)
           if (traceLimits && (!retainingTrace || trace.length >= traceLimits.traceEvents || traceBytes + bytes > traceLimits.traceBytes)) {
             retainingTrace = false
@@ -1257,11 +1131,8 @@ export const compile = (graph: AuthoredGraph): Result<CompiledGraph> => {
             if (!validSizedValue(value)) return { ok: false, diagnostics: [diagnostic('invalid-value', 'Operation returned an invalid value.', `${id}.${port}`, node)] }
           }
           values.set(id, result)
-          const roundStage = /^(.*)\.(\d+)\/(key-mix|substitute|permute)$/.exec(id)
-          const roundKey = /^(.*)\.(\d+)\/key$/.exec(id)
-          const cipherStage = /^cipher-(\d+)-(add-round-key|sub-bytes|shift-rows|mix-columns|inv-shift-rows|inv-sub-bytes|inv-mix-columns)$/.exec(id)
           let gridOperation: TraceOperation | undefined
-          if ((compiledGraph.schema === 2 || compiledGraph.traceLevel === 'detail') && node.operation === 'classical.transposition@1') {
+          if (node.operation === 'classical.transposition@1') {
             const source = inputs.text as TextValue
             const rows = (inputs.rows as IntegerValue).value
             const direction = (inputs.direction as AlphabetDirectionValue).value
@@ -1280,70 +1151,22 @@ export const compile = (graph: AuthoredGraph): Result<CompiledGraph> => {
               row[column] === undefined ? null : direction === 'encrypt' ? column * rows + rowIndex : inputOffset++))
             gridOperation = { grid: { inputPositions, rows: grid.map((row) => Array.from({ length: Math.ceil(source.symbols.length / rows) }, (_, index) => row[index] ?? null)), writeOrder: source.symbols.map((_, index) => index), readOrder } }
           }
-          if (compiledGraph.schema === 2) {
-            const port = operation.manifest.outputs[0].name
-            appendTrace({
-              path: `${id}.${port}`,
-              level: 'detail',
-              primitive: node.operation,
-              ...(gridOperation ? { operation: gridOperation } : {}),
-              parameters: structuredClone(bound.get(id)!.traceParameters),
-              ...(node.role ? { role: node.role } : {}),
-              ...(node.round === undefined ? {} : { round: node.round }),
-              ...(node.iteration === undefined ? {} : { iteration: node.iteration }),
-              ...(node.unit === undefined ? {} : { unit: node.unit }),
-              value: cloneValue(result[port]),
-            })
-          } else if (compiledGraph.traceLevel === 'detail' && node.operation === 'core.source@1' && (id === 'plaintext' || id === 'state')) {
-            appendTrace({ path: 'plaintext', level: 'detail', stage: 'input', value: cloneValue(result.value) })
-          } else if (compiledGraph.traceLevel === 'detail' && node.operation === 'core.source@1' && id === 'ciphertext') {
-            appendTrace({ path: 'ciphertext', level: 'detail', stage: 'input', value: cloneValue(result.value) })
-          } else if (compiledGraph.traceLevel === 'detail' && cipherStage) {
-            appendTrace({ path: id, level: 'detail', round: Number(cipherStage[1]), stage: cipherStage[2] as TraceStage, value: cloneValue(result.value) })
-          } else if (compiledGraph.traceLevel === 'detail' && roundKey) {
-            appendTrace({ path: `${roundKey[1]}.${roundKey[2]}/key`, level: 'detail', round: Number(roundKey[2]), stage: 'round-key', value: cloneValue(result.value) })
-          } else if (roundStage) {
-            const instance = roundStage[1]
-            const round = Number(roundStage[2])
-            const stage = roundStage[3] as 'key-mix' | 'substitute' | 'permute'
-            const value = cloneValue(result.value)
-            const traceOperation = stage === 'substitute' || stage === 'permute' ? bound.get(id)!.legacyTraceOperation : undefined
-            if (compiledGraph.traceLevel === 'detail') appendTrace({
-              path: `${instance}.${round}/${stage}`,
-              level: 'detail',
-              round,
-              stage,
-              ...(traceOperation ? { operation: traceOperation } : {}),
-              value,
-            })
-            if (stage === 'permute' && (compiledGraph.traceLevel === 'detail' || compiledGraph.traceLevel === 'round')) {
-              appendTrace({ path: `${instance}.${round}/output`, level: 'round', round, stage: 'output', value })
-            }
-          } else if (compiledGraph.traceLevel === 'detail' && node.operation === 'classical.transposition@1') {
-            appendTrace({ path: id, level: 'detail', stage: 'transposition', operation: gridOperation, value: cloneValue(result.text) })
-          } else if (compiledGraph.traceLevel === 'detail' && node.operation === 'aes.key-word@1' && /^word-\d+$/.test(id)) {
-            const wordIndex = Number(/^word-(\d+)$/.exec(id)![1])
-            appendTrace({ path: id, level: 'detail', round: Math.floor(wordIndex / 4), stage: 'input', word: wordIndex, value: cloneValue(result.value) })
-          } else if (compiledGraph.traceLevel === 'detail' && /^word-\d+-(rot|sub|rcon|temp)$/.test(id)) {
-            const [, wordIndex, stageToken] = /^word-(\d+)-(rot|sub|rcon|temp)$/.exec(id)!
-            const aesStage = { rot: 'rot-word', sub: 'sub-word', rcon: 'rcon', temp: 'word-xor' }[stageToken as 'rot' | 'sub' | 'rcon' | 'temp'] as TraceStage
-            appendTrace({ path: id, level: 'detail', round: Math.floor(Number(wordIndex) / 4), stage: aesStage, word: Number(wordIndex), value: cloneValue(result.value) })
-          } else if (compiledGraph.traceLevel === 'detail' && /^word-\d+$/.test(id)) {
-            const wordIndex = Number(/^word-(\d+)$/.exec(id)![1])
-            appendTrace({ path: id, level: 'detail', round: Math.floor(wordIndex / 4), stage: 'word-xor', word: wordIndex, value: cloneValue(result.value) })
-          } else if (compiledGraph.traceLevel === 'detail' && /^round-key-\d+$/.test(id)) {
-            const round = Number(/^round-key-(\d+)$/.exec(id)![1])
-            appendTrace({ path: id, level: 'detail', round, stage: 'round-key', value: cloneValue(result.value) })
-          } else if (compiledGraph.traceLevel === undefined) {
-            for (const port of Object.keys(result)) appendTrace({ path: `${id}.${port}`, stage: 'output', summary: `${id}.${port}` })
-          }
+          const port = operation.manifest.outputs[0].name
+          appendTrace({
+            path: `${id}.${port}`,
+            level: 'detail',
+            primitive: node.operation,
+            ...(gridOperation ? { operation: gridOperation } : {}),
+            parameters: structuredClone(bound.get(id)!.traceParameters),
+            ...(node.role ? { role: node.role } : {}),
+            ...(node.round === undefined ? {} : { round: node.round }),
+            ...(node.iteration === undefined ? {} : { iteration: node.iteration }),
+            ...(node.unit === undefined ? {} : { unit: node.unit }),
+            value: cloneValue(result[port]),
+          })
         }
         const outputs: Record<string, CryptoValue> = {}
         for (const ref of compiledGraph.outputs) outputs[`${ref.node}.${ref.port}`] = cloneValue(values.get(ref.node)![ref.port])
-        if (compiledGraph.traceLevel !== undefined) {
-          const output = Object.values(outputs)[0]
-          appendTrace({ path: 'output', level: 'summary', stage: 'output', value: cloneValue(output) })
-        }
         const snapshot = { outputs, trace, ...(warnings.length ? { warnings } : {}) }
         if (traceLimits) traceStatuses.set(snapshot, { truncated: droppedTraceEvents > 0, retained: trace.length, dropped: droppedTraceEvents })
         return { ok: true, value: snapshot }
@@ -1433,9 +1256,9 @@ const executionInputBytes = (payload: WorkerExecutionPayload): Result<number> =>
   return { ok: true, value: total }
 }
 
-const traceEventBytes = (event: TraceCheckpoint | TraceEvent): number => {
+const traceEventBytes = (event: TraceEvent): number => {
   const path = new TextEncoder().encode(event.path).byteLength
-  return 'value' in event && event.value ? path + cryptoValueBytes(event.value) : path
+  return event.value ? path + cryptoValueBytes(event.value) : path
 }
 
 const expandedNodeCount = (graph: AuthoredGraph, limit: number): number => {
@@ -1504,11 +1327,6 @@ const executeWorkerPayload = (
     budget.traceBytes += snapshot.trace.reduce((total, event) => total + traceEventBytes(event), 0)
   }
   structureSignatures.set(snapshot, structuralSignature(compiled.graph))
-  if (compiled.graph.schema !== 2) {
-    const repeats = repeatIdentities(payload.graph)
-    relativeTracePaths.set(snapshot, new Map(snapshot.trace.map((event) => [event.path, relativeTracePath(event.path, repeats)])))
-    ambiguousRepeatIdentities.set(snapshot, repeats.ambiguous)
-  }
   return { ok: true, value: snapshot }
 }
 
@@ -1521,25 +1339,20 @@ const bitCount = (byte: number): number => {
 const compareSnapshots = (
   left: WorkerExecutionSnapshot,
   right: WorkerExecutionSnapshot,
-  level: TraceLevel,
 ): Result<AvalancheComparison> => {
   if (structureSignatures.get(left) !== structureSignatures.get(right)) {
     return { ok: false, diagnostics: [diagnostic('comparison.incompatible-structure', 'Graphs do not have equivalent structure.', 'graph')] }
   }
-  if (ambiguousRepeatIdentities.get(left) || ambiguousRepeatIdentities.get(right)) {
-    return { ok: false, diagnostics: [diagnostic('comparison.incompatible-structure', 'Repeat identities cannot be aligned structurally.', 'trace')] }
-  }
   const truncated = left.traceStatus.truncated || right.traceStatus.truncated
   const checkpoints = (snapshot: WorkerExecutionSnapshot): Result<Map<string, { readonly value: BitsValue, readonly event: TraceEvent }>> => {
     const values = new Map<string, { readonly value: BitsValue, readonly event: TraceEvent }>()
-    const paths = relativeTracePaths.get(snapshot)
     for (const event of snapshot.trace) {
       if (!('value' in event) || !event.value) continue
       const value = event.value
       if (!isBitsValue(value)) {
         return { ok: false, diagnostics: [diagnostic('comparison.incompatible-value', 'Comparison supports bits checkpoints only.', event.path)] }
       }
-      const path = paths?.get(event.path) ?? event.path
+      const path = event.path
       if (values.has(path)) {
         return { ok: false, diagnostics: [diagnostic('comparison.incompatible-structure', 'Trace paths must be unique.', path)] }
       }
@@ -1555,8 +1368,8 @@ const compareSnapshots = (
     return { ok: false, diagnostics: [diagnostic('comparison.incompatible-structure', 'Trace checkpoint paths do not match.', 'trace')] }
   }
   const differences: AvalancheCheckpoint[] = []
-  const identity = ({ path, round, stage, operation, primitive, role, iteration, unit }: TraceEvent): ComparisonCheckpointIdentity =>
-    ({ path, round, stage, operation, primitive, role, iteration, unit })
+  const identity = ({ path, round, operation, primitive, role, iteration, unit }: TraceEvent): ComparisonCheckpointIdentity =>
+    ({ path, round, operation, primitive, role, iteration, unit })
   for (const [path, left] of leftCheckpoints.value) {
     const right = rightCheckpoints.value.get(path)
     if (!right) {
@@ -1601,7 +1414,7 @@ const compareSnapshots = (
   return {
     ok: true,
     value: {
-      traceLevel: level,
+      traceLevel: 'detail',
       checkpoints: differences,
       executions: { baseline: left, changed: right },
       truncated,
@@ -1626,17 +1439,12 @@ export const executeWorkerRequest = (request: WorkerRequest, compiledGraphs?: Ma
       if (!leftLimits.ok) return { requestId, kind: 'diagnostic', diagnostics: leftLimits.diagnostics }
       const rightLimits = resolveWorkerLimits(right.limits)
       if (!rightLimits.ok) return { requestId, kind: 'diagnostic', diagnostics: rightLimits.diagnostics }
-      const leftLevel = left.graph.schema === 2 ? 'detail' : left.graph.traceLevel
-      const rightLevel = right.graph.schema === 2 ? 'detail' : right.graph.traceLevel
-      if (left.graph.schema !== right.graph.schema || leftLevel === undefined || leftLevel !== rightLevel) {
-        return { requestId, kind: 'diagnostic', diagnostics: [diagnostic('comparison.incompatible-trace-level', 'Comparison requires identical selected trace levels.', 'traceLevel')] }
-      }
       const budget: WorkerBudget = { limits: limits.value, nodes: 0, inputBytes: 0, traceEvents: 0, traceBytes: 0 }
       const leftExecution = executeWorkerPayload(left, lowerWorkerLimits(limits.value, leftLimits.value), budget)
       if (!leftExecution.ok) return { requestId, kind: 'diagnostic', diagnostics: leftExecution.diagnostics }
       const rightExecution = executeWorkerPayload(right, lowerWorkerLimits(limits.value, rightLimits.value), budget)
       if (!rightExecution.ok) return { requestId, kind: 'diagnostic', diagnostics: rightExecution.diagnostics }
-      const comparison = compareSnapshots(leftExecution.value, rightExecution.value, leftLevel)
+      const comparison = compareSnapshots(leftExecution.value, rightExecution.value)
       return comparison.ok
         ? { requestId, kind: 'comparison', comparison: structuredClone(comparison.value) }
         : { requestId, kind: 'diagnostic', diagnostics: comparison.diagnostics }

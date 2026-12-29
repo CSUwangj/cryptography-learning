@@ -28,7 +28,7 @@ const execute = (documents: LessonDocuments) => {
   const step = compiled.value.steps[1]
   const props: RenderHostProps = {
     execution: snapshots.cipher, compiledGraph: compiled.value.graphs.cipher, presentation: step.presentation,
-    allSnapshots: snapshots, executionIdentity: 'cipher', dimensions: { width: 390, height: 844 }, reducedMotion: true,
+    executionIdentity: 'cipher', dimensions: { width: 390, height: 844 }, reducedMotion: true,
     // The compiled overlay is wired with the schedule's actual snapshot and main-thread graph.
     overlay: step.overlay && { anchors: step.overlay.anchors, execution: snapshots.schedule, graph: compiled.value.graphs.schedule, presentation: compiled.value.steps[0].presentation! },
     lessonTexts: compiled.value.locales['en-US'].texts,

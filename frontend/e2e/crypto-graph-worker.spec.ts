@@ -48,12 +48,12 @@ test.describe('CryptoGraph Worker (#28)', () => {
     const result = await page.evaluate(async () => {
       const graph = await import('/src/crypto_graph/index.ts')
       const fixture = (value: number[]) => ({
+        schema: 2 as const,
         nodes: [
           { id: 'input', operation: 'core.source@1', parameters: { type: { family: 'bits' as const, size: 16 }, value: graph.bits(16, Uint8Array.from(value)) } },
           { id: 'output', operation: 'core.output@1', inputs: { value: { node: 'input', port: 'value' } } },
         ],
         outputs: [{ node: 'output', port: 'value' }],
-        traceLevel: 'summary' as const,
       })
       const client = new graph.CryptoGraphWorkerClient()
       const cancelled = client.execute({ requestId: 'cancelled', kind: 'execute', payload: { graph: fixture([0x0f, 0x0f]) } })
@@ -112,7 +112,7 @@ test.describe('CryptoGraph Worker (#28)', () => {
       const truncated = await client.execute({
         requestId: 'truncated',
         kind: 'execute',
-        payload: { graph: { ...graph.teachingSpnGraph, traceLevel: 'detail' }, limits: { traceEvents: 1 } },
+        payload: { graph: graph.teachingSpnGraph, limits: { traceEvents: 1 } },
       }).result
       const cancelledResponse = await cancelled.result
       const staleResponse = await stale.result
@@ -144,7 +144,10 @@ test.describe('CryptoGraph Worker (#28)', () => {
     expect(result.timeout).toBe('execution.timeout')
     expect(result.timeoutWorkerTerminated).toBe(true)
     expect(result.cleanedUpAfterTimeout).toBe(true)
-    expect(result.comparison).toEqual([{ path: 'output', mask: '0x0ff0', changedBits: 8, ratio: 0.5 }])
-    expect(result.traceStatus).toEqual({ truncated: true, retained: 1, dropped: 11 })
+    expect(result.comparison).toEqual([
+      { path: 'input.value', mask: '0x0ff0', changedBits: 8, ratio: 0.5 },
+      { path: 'output.value', mask: '0x0ff0', changedBits: 8, ratio: 0.5 },
+    ])
+    expect(result.traceStatus).toEqual({ truncated: true, retained: 1, dropped: 8 })
   })
 })

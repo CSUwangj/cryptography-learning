@@ -2,46 +2,35 @@ import { readFileSync, writeFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { expect, test, type Locator, type Page, type TestInfo } from '@playwright/test'
 import { parse, stringify } from 'yaml'
-import { aesKeyExpansionDemoDocuments } from '../demos/aesKeyExpansionLesson'
 
-const lesson = `version: 1
+const lesson = `version: 2
 id: avalanche
 default_locale: en-US
 inputs:
   plaintext: {type: {family: bits, size: 16}, encoding: hex, default: "0x0f0f"}
-  changed_plaintext: {type: {family: bits, size: 16}, encoding: hex, default: "0x00ff"}
+  changed_plaintext: {type: {family: bits, size: 16}, encoding: hex, default: "0x8f0f"}
 constants:
   key: {type: {family: bits, size: 16}, encoding: hex, value: "0x0f0f"}
 graphs:
-  teaching-spn:
+  network:
     nodes:
-      - {id: plaintext, operation: core.source@1, parameters: {type: {family: bits, size: 16}}}
-      - {id: key, operation: core.source@1, parameters: {type: {family: bits, size: 16}}}
-      - id: round
-        repeat: {subgraph: round, count: 2}
-        inputs:
-          permute: {node: plaintext, port: value}
-          key: {node: key, port: value}
-    outputs: [{node: round, port: permute}]
-    traceLevel: detail
-    subgraphs:
-      round:
-        inputs:
-          - {name: permute, type: {family: bits, size: 16}}
-          - {name: key, type: {family: bits, size: 16}}
-        outputs: [{name: permute, type: {family: bits, size: 16}}]
-        nodes:
-          - {id: key, operation: core.output@1, inputs: {value: {node: "@input", port: key}}}
-          - {id: key-mix, operation: core.xor@1, inputs: {left: {node: "@previous", port: permute}, right: {node: key, port: value}}}
-          - {id: substitute, operation: spn.substitute@1, inputs: {value: {node: key-mix, port: value}}, parameters: {sBox: [14, 4, 13, 1, 2, 15, 11, 8, 3, 10, 6, 12, 5, 9, 0, 7]}}
-          - {id: permute, operation: spn.permute@1, inputs: {value: {node: substitute, port: value}}, parameters: {permutation: [0, 2, 1, 3]}}
+      - {id: plaintext, operation: core.source@1, parameters: {type: {family: bits, size: 16}}, role: state, round: 0, unit: 8}
+      - {id: key, operation: core.source@1, parameters: {type: {family: bits, size: 16}}, role: round-key, round: 0, unit: 8}
+      - id: key-mix
+        operation: core.xor@1
+        inputs: {left: {node: plaintext, port: value}, right: {node: key, port: value}}
+        role: state
+        round: 1
+        unit: 8
+    outputs: [{node: key-mix, port: value}]
 steps:
   - id: compare
     visualizer:
       id: avalanche@1
       compare:
         kind: avalanche
-        graph: teaching-spn
+        sources: [plaintext]
+        graph: network
         bindings:
           plaintext:
             baseline: {input: plaintext}
@@ -57,15 +46,10 @@ const locales = {
 
 const executionStep = `  - id: explain
     execute:
-      graph: teaching-spn
+      graph: network
       bindings:
         plaintext.value: {input: plaintext}
         key.value: {constant: key}
-    visualizer:
-      id: teaching-spn@1
-      bindings:
-        trace: {step: explain, trace: output}
-      options: {}
 `
 
 const executionLesson = (limits = ''): string =>
@@ -73,7 +57,7 @@ const executionLesson = (limits = ''): string =>
 
 const expectGraphLayout = async (page: import('@playwright/test').Page, title: string) => {
   const region = page.getByRole('region', { name: title })
-  await expect(region.locator('svg[data-lineage] line').first()).toBeAttached()
+  await expect(region.locator('svg[data-lineage] :is(line, path)').first()).toBeAttached()
   const firstBits = await region.getByRole('button', { name: /, (Bit|位) 0: / }).all()
   expect(firstBits.length).toBeGreaterThan(1)
   const columns = new Set<number>()
@@ -148,11 +132,9 @@ test.describe('Avalanche Visualizer (#32)', () => {
                 changed: { trace: [], outputs: {}, traceStatus: { truncated: false, retained: 0, dropped: 0 } },
               },
               checkpoints: [
-                { path: 'plaintext', stage: 'input', ...value(left, right, mask) },
-                { path: 'key-mix', stage: 'key-mix', ...value([0, 0], [0x0f, 0xf0], mask) },
-                { path: 'substitute', stage: 'substitute', ...value([0, 0], [0x0f, 0xf0], mask) },
-                { path: 'permute', stage: 'permute', ...value([0, 0], [0x0f, 0xf0], mask) },
-                { path: 'output', stage: 'output', ...value([0, 0], [0x0f, 0xf0], mask) },
+                { path: 'plaintext.value', primitive: 'core.source@1', round: 0, ...value(left, right, mask) },
+                { path: 'key.value', primitive: 'core.source@1', round: 0, ...value([0, 0], [0, 0], [0, 0]) },
+                { path: 'key-mix.value', primitive: 'core.xor@1', round: 1, ...value([0, 0], [0x0f, 0xf0], mask) },
               ],
             },
           } } as MessageEvent<unknown>)))
@@ -168,24 +150,24 @@ test.describe('Avalanche Visualizer (#32)', () => {
       waitForLessonDocuments(page, 'avalanche', 'en-US'),
       page.goto('/learning/avalanche'),
     ])
-    await expect(page.getByRole('heading', { name: 'Continuous avalanche comparison' })).toBeVisible()
+    await expect(page.getByRole('heading', { name: 'Execution comparison' })).toBeVisible()
     await expect(page.getByRole('table', { name: 'Comparison summary' })).toContainText('0.5')
-    await expectTraceValue(page, 'Continuous avalanche comparison', '0x0f0f')
-    await expectGraphLayout(page, 'Continuous avalanche comparison')
+    await expectTraceValue(page, 'Execution comparison', '0x0f0f')
+    await expectGraphLayout(page, 'Execution comparison')
 
-    const bit = page.getByRole('button', { name: /plaintext, Bit 4/ })
+    const bit = page.getByRole('button', { name: /\(plaintext\.value\), Bit 4/ })
     await bit.focus()
     await bit.press('Enter')
-    await expect(page.getByText(/Selected bit lineage: plaintext, Bit 4/)).toBeVisible()
+    await expect(page.getByText(/Selected lineage: .*plaintext\.value.*Bit 4/)).toBeVisible()
     await page.setViewportSize({ width: 600, height: 700 })
     await expect(bit).toBeFocused()
-    await expectGraphLayout(page, 'Continuous avalanche comparison')
+    await expectGraphLayout(page, 'Execution comparison')
 
     await page.getByRole('button', { name: 'Language' }).click()
     await page.getByRole('option', { name: 'Chinese(Simplified)' }).click()
-    await expect(page.getByRole('heading', { name: '连续雪崩比较' })).toBeVisible()
-    await expect(page.getByText(/所选位的谱系: 明文, 位 4/)).toBeVisible()
-    await expectGraphLayout(page, '连续雪崩比较')
+    await expect(page.getByRole('heading', { name: '执行比较' })).toBeVisible()
+    await expect(page.getByText(/所选谱系: .*plaintext\.value.*位 4/)).toBeVisible()
+    await expectGraphLayout(page, '执行比较')
   })
 
   test('marks retained snapshots as incomplete instead of discarding them', async ({ page }) => {
@@ -208,13 +190,13 @@ test.describe('Avalanche Visualizer (#32)', () => {
               truncated: true,
               executions: {
                 baseline: {
-                  trace: [{ path: 'plaintext', level: 'detail', stage: 'input', value: bits([0x0f, 0x0f]) }],
+                  trace: [{ path: 'plaintext.value', level: 'detail', primitive: 'core.source@1', parameters: {}, value: bits([0x0f, 0x0f]) }],
                   outputs: {},
                   traceStatus: { truncated: true, retained: 1, dropped: 1 },
                 },
                 changed: { trace: [], outputs: {}, traceStatus: { truncated: true, retained: 0, dropped: 2 } },
               },
-              checkpoints: [{ path: 'plaintext', stage: 'input', complete: false }],
+              checkpoints: [{ path: 'plaintext.value', primitive: 'core.source@1', round: 0, complete: false }],
             },
           } } as MessageEvent<unknown>)))
         }
@@ -232,8 +214,9 @@ test.describe('Avalanche Visualizer (#32)', () => {
       waitForLessonDocuments(page, 'avalanche', 'en-US'),
       page.goto('/learning/avalanche'),
     ])
-    await expect(page.getByRole('status').filter({ hasText: 'Trace is incomplete. Raw retained values remain visible; paired differences and lineage stop at the gap.' })).toBeVisible()
-    await expect(page.getByRole('rowheader', { name: 'Trace gap' }).last()).toBeVisible()
+    const comparison = page.getByRole('region', { name: 'Execution comparison' })
+    await expect(comparison.getByText('Trace is incomplete. Raw retained values remain visible; paired differences and lineage stop at the gap.')).toBeVisible()
+    await expect(comparison.getByRole('cell', { name: 'Trace gap', exact: true })).toBeVisible()
   })
 
   test('contains renderer failures with localized retained data', async ({ page }) => {
@@ -254,7 +237,7 @@ test.describe('Avalanche Visualizer (#32)', () => {
               traceLevel: 'detail',
               truncated: false,
               executions: { baseline: { trace: [], outputs: {}, traceStatus: { truncated: false, retained: 0, dropped: 0 } }, changed: { trace: [], outputs: {}, traceStatus: { truncated: false, retained: 0, dropped: 0 } } },
-              checkpoints: [{ path: 'plaintext', stage: 'input', complete: true, left: { type: { family: 'bits', size: 16 }, bytes: null }, right: { type: { family: 'bits', size: 16 }, bytes: null }, mask: { type: { family: 'bits', size: 16 }, bytes: null }, changedBits: 1, ratio: 1 / 16 }],
+              checkpoints: [{ path: 'plaintext.value', primitive: 'core.source@1', round: 0, complete: true, left: { type: { family: 'bits', size: 16 }, bytes: null }, right: { type: { family: 'bits', size: 16 }, bytes: null }, mask: { type: { family: 'bits', size: 16 }, bytes: null }, changedBits: 1, ratio: 1 / 16 }],
             },
           } } as MessageEvent<unknown>)))
         }
@@ -317,7 +300,7 @@ test.describe('Avalanche Visualizer (#32)', () => {
       waitForLessonDocuments(page, 'avalanche', 'en-US'),
       page.goto('/learning/avalanche'),
     ])
-    await expect(page.getByRole('heading', { name: 'Continuous avalanche comparison' })).toBeVisible()
+    await expect(page.getByRole('heading', { name: 'Execution comparison' })).toBeVisible()
     await page.getByRole('button', { name: 'Next' }).click()
     await expect(page.getByText('Done')).toBeVisible()
   })
@@ -329,11 +312,11 @@ test.describe('Teaching SPN Visualizer (#33)', () => {
     for (const path of ['/testspn', '/testavalanche']) {
       await page.goto(path)
       await expect(page.getByRole('heading', { name: 'Not Found' })).toBeVisible()
-      await expect(page.getByRole('region', { name: /Teaching SPN execution|Continuous avalanche comparison/ })).toHaveCount(0)
+      await expect(page.getByRole('region', { name: /Execution trace|Execution comparison/ })).toHaveCount(0)
     }
   })
 
-  test('uses one synthetic Lesson for both descriptors', async ({ page }) => {
+  test('uses one synthetic Lesson for comparison and descriptor-free execution', async ({ page }) => {
     test.skip(!!process.env.PLAYWRIGHT_BASE_URL, 'uses the synthetic Lesson fixture')
     await page.addInitScript(() => localStorage.setItem('i18nextLng', 'en-US'))
     await mockLessonDocuments(page, (language) => ({ lesson: `${lesson}${executionStep}`, locale: locales[language] ?? null }))
@@ -342,9 +325,9 @@ test.describe('Teaching SPN Visualizer (#33)', () => {
       waitForLessonDocuments(page, 'avalanche', 'en-US'),
       page.goto('/learning/avalanche'),
     ])
-    await expect(page.getByRole('heading', { name: 'Continuous avalanche comparison' })).toBeVisible()
+    await expect(page.getByRole('heading', { name: 'Execution comparison' })).toBeVisible()
     await page.getByRole('button', { name: 'Next' }).click()
-    await expect(page.getByRole('heading', { name: 'Teaching SPN execution' })).toBeVisible()
+    await expect(page.getByRole('heading', { name: 'Execution trace' })).toBeVisible()
   })
 
   test('marks truncated execution traces and isolates renderer failures', async ({ page }) => {
@@ -359,7 +342,7 @@ test.describe('Teaching SPN Visualizer (#33)', () => {
       waitForLessonDocuments(page, 'spn', 'en-US'),
       page.goto('/learning/spn'),
     ])
-    await expect(page.getByText('Trace is incomplete. Retained raw values remain visible; lineage stops at missing stages.').first()).toBeVisible()
+    await expect(page.getByText('Trace is incomplete. Retained checkpoints remain visible; later checkpoints are missing.').first()).toBeVisible()
     await expect(page.getByRole('button', { name: 'Next', exact: true })).toBeDisabled()
   })
 
@@ -379,7 +362,7 @@ test.describe('Teaching SPN Visualizer (#33)', () => {
             kind: 'snapshot',
             snapshot: {
               outputs: {},
-              trace: [{ path: 'plaintext', level: 'detail', stage: 'input', value: { type: { family: 'bits', size: 16 }, bytes: null } }],
+              trace: [{ path: 'plaintext.value', level: 'detail', primitive: 'core.source@1', parameters: {}, value: { type: { family: 'bits', size: 16 }, bytes: null } }],
               traceStatus: { truncated: false, retained: 1, dropped: 0 },
             },
           } } as MessageEvent<unknown>)))
@@ -406,30 +389,6 @@ test.describe('Teaching SPN Visualizer (#33)', () => {
   })
 })
 
-test.describe('Teaching key schedule through the generic key-expansion mode (#93)', () => {
-  test('renders full-state Nk=2 schedule rows with its teaching boundary, no word log or overlay', async ({ page }) => {
-    test.skip(!!process.env.PLAYWRIGHT_BASE_URL, 'uses the synthetic Lesson fixture')
-    await page.addInitScript(() => localStorage.setItem('i18nextLng', 'en-US'))
-    await mockLessonDocuments(page, () => ({
-      lesson: aesKeyExpansionDemoDocuments.lesson,
-      locale: aesKeyExpansionDemoDocuments.locales['en-US'],
-    }))
-
-    await Promise.all([
-      waitForLessonDocuments(page, 'aes-key-expansion', 'en-US'),
-      page.goto('/learning/aes-key-expansion'),
-    ])
-    await expect(page.getByRole('heading', { name: 'AES-style teaching key schedule', level: 2 })).toBeVisible({ timeout: 15000 })
-    const section = page.getByRole('region', { name: 'AES-style teaching key schedule (64-bit key, not a FIPS-197 variant)', exact: true })
-    await expect(section).toBeVisible()
-    await expect(section.getByText(/declares no key-expansion presentation/)).toHaveCount(0)
-    await expect(section.locator('[data-row-id="input"] th')).toHaveText('Input')
-    await expect(section.locator('[data-row-id="rot-word-1-w6"] th')).toHaveText('RotWord 1 (word 6)')
-    await expect(section.locator('[data-row-id="round-key-1"] th')).toHaveText('Round key 1')
-    await expect(section.locator('[data-row-id^="word-"]')).toHaveCount(0)
-    await expect(page.getByRole('region', { name: 'Key expansion', exact: true })).toHaveCount(0)
-  })
-})
 
 test.describe('Shared AES presentation fixtures (#121)', () => {
   test('opens, aligns, switches, and closes a tiny anchored schedule lane', async ({ page }) => {

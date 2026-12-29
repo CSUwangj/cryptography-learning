@@ -43,7 +43,7 @@ export const prepareLessonComparison = (
     if (!hasComparison(compare.keyChange) || independent.some((source) => !equalCryptoValues(baseline[source], changed[source]))) {
       return invalidAvalanche()
     }
-  } else if (compare.kind === 'avalanche' && graph.graph.schema === 2) {
+  } else if (compare.kind === 'avalanche') {
     const differences = Object.keys(baseline).filter((source) => !equalCryptoValues(baseline[source], changed[source]))
     const source = differences[0]
     const left = baseline[source]

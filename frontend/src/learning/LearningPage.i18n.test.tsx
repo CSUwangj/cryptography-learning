@@ -1,5 +1,5 @@
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
-import { afterEach, expect, it } from 'vitest'
+import { afterEach, expect, it, vi } from 'vitest'
 import { ApolloClient, ApolloLink, InMemoryCache } from '@apollo/client'
 import { ApolloProvider } from '@apollo/client/react'
 import { OverlaysProvider } from '@blueprintjs/core'
@@ -10,7 +10,7 @@ import { LearningPage } from './index'
 import { compileLesson, createBrowserLessonSession } from '../lesson_runtime'
 import { executeWorkerRequest, type Diagnostic } from '../crypto_graph'
 
-const lesson = `version: 1
+const lesson = `version: 2
 id: locale-split
 default_locale: en-US
 constants: {}
@@ -191,14 +191,103 @@ it('localizes diagnostic location copy while preserving source coordinates', asy
     cache: new InMemoryCache(),
     link: new ApolloLink((operation) => of({ data: operation.operationName === 'LearningCatalog'
       ? { learning: { lessonCategories: [] } }
-      : { lessonDocuments: { lesson: lesson.replace('version: 1', 'version: 9'), locale: content } },
+      : { lessonDocuments: { lesson: lesson.replace('version: 2', 'version: 9'), locale: content } },
     })),
   })
   render(<ApolloProvider client={client}><MemoryRouter initialEntries={['/learning/locale-split']}><OverlaysProvider>
     <LearningPage />
   </OverlaysProvider></MemoryRouter></ApolloProvider>)
-  expect(await screen.findByText(/lesson.unsupported-version: 不支持的课程版本。/))
+  expect(await screen.findByText(/lesson.unsupported-version: 不支持的课程版本。请使用版本 2 或省略版本字段。/))
     .toHaveTextContent('位置 lesson.yaml:1:10')
+})
+
+it.each([
+  ['en-US', 'Unsupported Lesson version. Use version 2 or omit the version field.'],
+  ['zh-CN', '不支持的课程版本。请使用版本 2 或省略版本字段。'],
+])('uses generic unsupported-version guidance for version 9 in %s without executing', async (language, copy) => {
+  await i18n.changeLanguage(language)
+  const WorkerStub = vi.fn()
+  vi.stubGlobal('Worker', WorkerStub)
+  const client = new ApolloClient({
+    cache: new InMemoryCache(),
+    link: new ApolloLink((operation) => of({ data: operation.operationName === 'LearningCatalog'
+      ? { learning: { lessonCategories: [] } }
+      : { lessonDocuments: { lesson: lesson.replace('version: 2', 'version: 9'), locale: content } },
+    })),
+  })
+  try {
+    render(<ApolloProvider client={client}><MemoryRouter initialEntries={['/learning/locale-split']}><OverlaysProvider>
+      <LearningPage />
+    </OverlaysProvider></MemoryRouter></ApolloProvider>)
+    const row = await screen.findByText((text) => text.startsWith('lesson.unsupported-version:'))
+    expect(row).toHaveTextContent(copy)
+    expect(row).not.toHaveTextContent('docs/MIGRATION-v2.md')
+    expect(row).not.toHaveTextContent(/v1|版本 1/)
+    expect(WorkerStub).not.toHaveBeenCalled()
+  } finally {
+    vi.unstubAllGlobals()
+  }
+})
+
+it.each([
+  ['en-US', /Lesson schema v1 has retired\. See docs\/MIGRATION-v2\.md/],
+  ['zh-CN', /课程版本 v1 已停用。请参阅 docs\/MIGRATION-v2\.md/],
+])('shows actionable v1 retirement guidance in %s without executing the Lesson', async (language, guidance) => {
+  await i18n.changeLanguage(language)
+  const WorkerStub = vi.fn()
+  vi.stubGlobal('Worker', WorkerStub)
+  const client = new ApolloClient({
+    cache: new InMemoryCache(),
+    link: new ApolloLink((operation) => of({ data: operation.operationName === 'LearningCatalog'
+      ? { learning: { lessonCategories: [] } }
+      : { lessonDocuments: { lesson: executionLesson.replace('version: 2', 'version: 1'), locale: content } },
+    })),
+  })
+  try {
+    render(<ApolloProvider client={client}><MemoryRouter initialEntries={['/learning/locale-split']}><OverlaysProvider>
+      <LearningPage />
+    </OverlaysProvider></MemoryRouter></ApolloProvider>)
+    const row = await screen.findByText((text) => text.startsWith('lesson.unsupported-version:'))
+    expect(row).toHaveTextContent(guidance)
+    expect(row).toHaveTextContent('docs/MIGRATION-v2.md')
+    expect(screen.queryByRole('table')).toBeNull()
+    expect(WorkerStub).not.toHaveBeenCalled()
+  } finally {
+    vi.unstubAllGlobals()
+  }
+})
+
+it.each([
+  ['en-US', 'This feature was retired with Lesson schema v1. See docs/MIGRATION-v2.md for the supported version 2 form.'],
+  ['zh-CN', '此功能已随课程版本 v1 停用。请参阅 docs/MIGRATION-v2.md 了解版本 2 的可用写法。'],
+])('shows retirement guidance without recommending v1 for retired fields in %s', async (language, copy) => {
+  await i18n.changeLanguage(language)
+  const retiredLesson = `version: 2
+id: locale-split
+default_locale: en-US
+inputs: {}
+constants: {}
+graphs:
+  source:
+    traceLevel: detail
+    nodes:
+      - {id: value, operation: core.source@1, parameters: {type: {family: bits, size: 8}, value: "0x00"}}
+    outputs: [{node: value, port: value}]
+steps: [{id: intro, prose: intro}]
+`
+  const client = new ApolloClient({
+    cache: new InMemoryCache(),
+    link: new ApolloLink((operation) => of({ data: operation.operationName === 'LearningCatalog'
+      ? { learning: { lessonCategories: [] } }
+      : { lessonDocuments: { lesson: retiredLesson, locale: content } },
+    })),
+  })
+  render(<ApolloProvider client={client}><MemoryRouter initialEntries={['/learning/locale-split']}><OverlaysProvider>
+    <LearningPage />
+  </OverlaysProvider></MemoryRouter></ApolloProvider>)
+  const row = await screen.findByText((text) => text.startsWith('lesson.v1-feature-in-v2:'))
+  expect(row).toHaveTextContent(copy)
+  expect(row).not.toHaveTextContent(/requires Lesson version 1|需要课程版本 1/)
 })
 
 it('switches bit-flip UI language while authored Lesson content keeps its own fallback', async () => {
@@ -248,16 +337,8 @@ it('renders retained Lesson input summaries in the UI language and keeps authore
   }
 })
 
-it('renders internal compiler summaries in the mounted UI language while preserving source diagnostics', async () => {
-  const invalidLesson = `version: 1
-id: locale-split
-default_locale: en-US
-constants:
-  lookup: {kind: table, entryBits: 1, value: [0, 1]}
-inputs: {}
-graphs: {}
-steps: [{id: intro, prose: intro}]
-`
+it('renders its own copy for a retired declaration while preserving source diagnostics', async () => {
+  const invalidLesson = `${lesson.replace('  - id: experiment', '  - id: experiment\n    presentation: {kind: block-cipher, algorithm: AES, variant: 128, direction: encrypt}')}`
   const client = new ApolloClient({
     cache: new InMemoryCache(),
     link: new ApolloLink((operation) => of({ data: operation.operationName === 'LearningCatalog'
@@ -269,10 +350,14 @@ steps: [{id: intro, prose: intro}]
   render(<ApolloProvider client={client}><MemoryRouter initialEntries={['/learning/locale-split']}><OverlaysProvider>
     <LearningPage />
   </OverlaysProvider></MemoryRouter></ApolloProvider>)
-  expect(await screen.findByText(/lesson.v2-feature-in-v1:/)).toHaveTextContent('此功能需要课程版本 2。')
-  for (const [language, summary] of [['en-US', 'This feature requires Lesson version 2.'], ['fr-FR', 'This feature requires Lesson version 2.'], ['zh-CN', '此功能需要课程版本 2。']]) {
+  expect(await screen.findByText(/lesson.v1-feature-in-v2:/)).toHaveTextContent('此功能已随课程版本 v1 停用。请参阅 docs/MIGRATION-v2.md 了解版本 2 的可用写法。')
+  for (const [language, summary] of [
+    ['en-US', 'This feature was retired with Lesson schema v1. See docs/MIGRATION-v2.md for the supported version 2 form.'],
+    ['fr-FR', 'This feature was retired with Lesson schema v1. See docs/MIGRATION-v2.md for the supported version 2 form.'],
+    ['zh-CN', '此功能已随课程版本 v1 停用。请参阅 docs/MIGRATION-v2.md 了解版本 2 的可用写法。'],
+  ]) {
     await act(async () => { await i18n.changeLanguage(language) })
-    expect(await screen.findByText(/lesson.v2-feature-in-v1:/)).toHaveTextContent(summary)
+    expect(await screen.findByText(/lesson.v1-feature-in-v2:/)).toHaveTextContent(summary)
   }
 })
 

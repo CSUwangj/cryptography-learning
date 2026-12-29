@@ -137,8 +137,15 @@ export const inputText = (value: CryptoValue | string, encoding: string): string
           ? String(value.value)
           : encoding === 'hex-block' ? hexValue(value).slice(2) : hexValue(value)
 
+const diagnosticMessage = (value: Diagnostic, t: TFunction<'translations'>): string =>
+  !lessonDiagnosticCodes.has(value.code)
+    ? value.message
+    : value.code === 'lesson.unsupported-version' && value.details.version === 1
+      ? t('learning.runtime.lesson.unsupported-version-v1', { defaultValue: value.message })
+      : t(`learning.runtime.${value.code}`, { defaultValue: value.message })
+
 const diagnosticText = (value: Diagnostic, t: TFunction<'translations'>): string =>
-  `${value.code}: ${lessonDiagnosticCodes.has(value.code) ? t(`learning.runtime.${value.code}`, { defaultValue: value.message }) : value.message}${value.path ? ` (${value.path})` : ''}${value.span ? ` ${t('learning.diagnosticLocation', { file: value.span.file, line: value.span.line, column: value.span.column })}` : ''}`
+  `${value.code}: ${diagnosticMessage(value, t)}${value.path ? ` (${value.path})` : ''}${value.span ? ` ${t('learning.diagnosticLocation', { file: value.span.file, line: value.span.line, column: value.span.column })}` : ''}`
 
 const classicalCipherData = (
   step: BrowserLessonSession['lesson']['steps'][number],
@@ -159,8 +166,7 @@ const classicalCipherData = (
     return typeof resolved === 'string' ? undefined : resolved
   }
   const outputBinding = step.visualizer.bindings?.ciphertext as { step?: string, output?: string } | undefined
-  const outputStep = lesson.graphs[step.execute.graph]?.graph.schema === 2
-    ? lesson.steps.find((candidate) => candidate.id === outputBinding?.step) ?? step : step
+  const outputStep = lesson.steps.find((candidate) => candidate.id === outputBinding?.step) ?? step
   const execution = outputStep.execute
   const compiledGraph = execution && lesson.graphs[execution.graph]
   const captured = state.snapshots[outputStep.id] || (outputStep.id === step.id && step.classicalEdit)
@@ -176,10 +182,10 @@ const classicalCipherData = (
     const event = snapshot?.trace.find((item) => item.path === path)
     return captured?.inputs[path] ?? (event && 'value' in event ? event.value : undefined)
   }
-  const plaintext = (graph?.schema === 2 ? operand('text') : undefined) ?? value(step.visualizer.bindings?.plaintext)
+  const plaintext = operand('text') ?? value(step.visualizer.bindings?.plaintext)
   const ciphertext = (outputBinding?.step === outputStep.id && outputPath ? snapshot?.outputs[outputPath] : undefined)
     ?? value(step.visualizer.bindings?.ciphertext)
-  const policy = (graph?.schema === 2 ? operand('policy') : undefined) ?? value(step.visualizer.bindings?.policy)
+  const policy = operand('policy') ?? value(step.visualizer.bindings?.policy)
   if (plaintext?.type.family !== 'alphabet-text' || ciphertext?.type.family !== 'alphabet-text' || policy?.type.family !== 'alphabet-policy') return undefined
   const input = plaintext as AlphabetTextValue
   const output = ciphertext as AlphabetTextValue
@@ -200,11 +206,11 @@ const classicalCipherData = (
     : undefined
   return mapping && input.type.mapping === output.type.mapping
     ? { input, output, mapping, policy: policy as AlphabetPolicyValue, motionDirection,
-      direct: graph?.schema === 2 && node?.operation !== 'classical.caesar@1',
+      direct: node?.operation !== 'classical.caesar@1',
       vigenereKey: key?.type.family === 'alphabet-text' ? key as AlphabetTextValue : undefined,
       affine: a && 'value' in a && typeof a.value === 'number' && b && 'value' in b && typeof b.value === 'number'
         ? { a: a.value, b: b.value } : undefined,
-      caesar: graph?.schema === 2 && node?.operation === 'classical.caesar@1'
+      caesar: node?.operation === 'classical.caesar@1'
         && directionValue && 'value' in directionValue && typeof directionValue.value === 'number'
         ? { shift: directionValue.value, input: shiftInput }
         : undefined }
@@ -494,8 +500,7 @@ const LessonView: React.FC<LessonRoute> = ({ lessonId }) => {
   const alphabetDraft = state.alphabetDrafts[step.id] ?? (alphabet && step.execute
     ? current.lesson.graphs[step.execute.graph].graph.alphabetMappings?.find(({ id }) => id === alphabet.mapping)?.symbols.join('')
     : undefined)
-  const fieldDiagnostic = (diagnostic: Diagnostic) => lessonDiagnosticCodes.has(diagnostic.code)
-    ? t(`learning.runtime.${diagnostic.code}`, { defaultValue: diagnostic.message }) : diagnostic.message
+  const fieldDiagnostic = (diagnostic: Diagnostic) => diagnosticMessage(diagnostic, t)
 
   const title = catalogLesson?.title?.trim() || `${t('learning.titleUnavailable')} (${lessonId})`
   const category = catalog.categories?.find((item) => item.lessons.some((lesson) => lesson.id === lessonId))
@@ -632,8 +637,6 @@ const LessonView: React.FC<LessonRoute> = ({ lessonId }) => {
         comparison={state.comparisons[step.id]}
         dimensions={visualizerDimensions}
         execution={shownExecution}
-        allSnapshots={state.snapshots}
-        executionBindings={step.execute?.bindings}
         executionIdentity={state.executionIdentities[step.id] ?? captured?.identity ?? step.id}
         invocation={step.visualizer}
         presentation={step.presentation}

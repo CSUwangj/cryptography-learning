@@ -95,13 +95,13 @@
         "missing-step-result": "Referenced Step result is unavailable.",
         "missing-text": "Locale file is missing referenced text.",
         "unknown-field": "Field is not supported.",
-        "unsupported-version": "Unsupported Lesson version.",
+        "unsupported-version": "Unsupported Lesson version. Use version 2 or omit the version field.",
+        "unsupported-version-v1": "Lesson schema v1 has retired. See docs/MIGRATION-v2.md to migrate to version 2.",
         "visualizer-unavailable": "Visualizer comparison is unavailable.",
         "yaml-restriction": "YAML uses unsupported features.",
         "yaml-syntax": "Invalid YAML document.",
-        "v2-feature-in-v1": "This feature requires Lesson version 2.",
-        "v1-feature-in-v2": "This feature requires Lesson version 1.",
-        "v2-unsupported": "This feature is not supported by Lesson version 2.",
+        "v1-feature-in-v2": "This feature was retired with Lesson schema v1. See docs/MIGRATION-v2.md for the supported version 2 form.",
+        "v2-unsupported": "This feature is not supported.",
         "unknown-constant": "The referenced constant is not declared.",
         "invalid-constant-use": "Table constants can only be used as operation parameters.",
         "unsafe-markdown": "The Lesson contains invalid prose."
@@ -148,9 +148,7 @@
       },
       "comparison": {
         "incompatible-structure": "The executions do not have compatible graph or trace structures.",
-        "incompatible-trace-level": "Comparison requires matching trace levels.",
-        "incompatible-value": "The checkpoint values cannot be compared.",
-        "v2-unsupported": "Comparison is not supported for version 2 graphs."
+        "incompatible-value": "The checkpoint values cannot be compared."
       },
       "execution": {
         "input-limit": "Execution inputs exceed the allowed size.",

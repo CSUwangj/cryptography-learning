@@ -145,7 +145,7 @@ def plan_paths(paths, repo=ROOT):
             path.startswith("frontend/src/lesson_runtime/fixture/")
             or (path.startswith("frontend/demos/") and not path.endswith(".md"))
         ):
-            frontend(["frontend/src/lesson_runtime/index.test.ts", "frontend/src/visualizers/index.test.ts", "frontend/src/visualizers/migration.test.tsx"], reason="runtime demo or fixture consumers changed")
+            frontend(["frontend/src/lesson_runtime/index.test.ts", "frontend/src/visualizers/index.test.ts"], reason="runtime demo or fixture consumers changed")
             if path.startswith("frontend/demos/"):
                 add("demo_browser", "frontend", ["npx", "playwright", "test", "--project=chromium", "e2e/visualizers.spec.ts"], "runtime demos have Vite browser consumers")
                 if path.endswith((".ts", ".tsx")):
@@ -224,11 +224,11 @@ def plan_paths(paths, repo=ROOT):
                         add("frontend_build", "frontend", ["npm", "run", "build"], "frontend application entrypoint or global stylesheet changed")
                     continue
                 if mod == "crypto_graph":
-                    selected = ["frontend/src/crypto_graph/index.test.ts", "frontend/src/lesson_runtime/bitFlip.test.ts", "frontend/src/lesson_runtime/index.test.ts", "frontend/src/visualizers/ClassicalReadability.test.tsx", "frontend/src/visualizers/index.test.ts", "frontend/src/visualizers/migration.test.tsx"]
+                    selected = ["frontend/src/crypto_graph/index.test.ts", "frontend/src/lesson_runtime/bitFlip.test.ts", "frontend/src/lesson_runtime/index.test.ts", "frontend/src/visualizers/ClassicalReadability.test.tsx", "frontend/src/visualizers/index.test.ts"]
                     if path.endswith("worker.ts") or "worker_adapter" in path:
                         add("browser_crypto-graph-worker", "frontend", ["npx", "playwright", "test", "--project=chromium", "e2e/crypto-graph-worker.spec.ts"], "real Worker transport behavior changed")
                 elif mod == "lesson_runtime":
-                    selected = ["frontend/src/lesson_runtime/bitFlip.test.ts", "frontend/src/lesson_runtime/index.test.ts", "frontend/src/visualizers/index.test.ts", "frontend/src/visualizers/migration.test.tsx"]
+                    selected = ["frontend/src/lesson_runtime/bitFlip.test.ts", "frontend/src/lesson_runtime/index.test.ts", "frontend/src/visualizers/index.test.ts"]
                 elif mod in ("ui", "learning"):
                     selected = ["frontend/src/ui/learning/index.test.tsx", "frontend/src/learning/LearningPage.test.ts"]
                 elif mod == "practice":

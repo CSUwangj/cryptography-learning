@@ -39,10 +39,18 @@ for (const direction of ['encrypt', 'decrypt'] as const) {
       await expect(prose).toContainText(show, { timeout: 60000 })
       await expect(prose).toContainText(zh ? '工具栏' : 'toolbar')
       const output = encrypt ? 'add-round-key-10.value' : 'add-round-key-0.value'
-      expect((await summary.locator(`[data-row-id="${output}"]`).getByRole('cell').allTextContents()).slice(0, 2)).toEqual(encrypt
+      const outputRow = summary.locator(`[data-row-id="${output}"]`)
+      const sourceRow = summary.locator(`[data-row-id="${encrypt ? 'plaintext' : 'ciphertext'}.value"]`)
+      await expect(outputRow).toBeVisible()
+      await expect(outputRow.getByRole('cell').first()).toHaveText(encrypt
+        ? '0x69c4e0d86a7b0430d8cdb78070b4c55a'
+        : '0x00112233445566778899aabbccddeeff')
+      await expect(sourceRow).toBeVisible()
+      await expect(sourceRow.getByRole('cell').first()).toHaveText(fixed)
+      expect((await outputRow.getByRole('cell').allTextContents()).slice(0, 2)).toEqual(encrypt
         ? ['0x69c4e0d86a7b0430d8cdb78070b4c55a', '0xae175e68d1e005092e0bf7a4d354c485']
         : ['0x00112233445566778899aabbccddeeff', '0x60b007735cc26f1cb38807c28ff08acd'])
-      expect((await summary.locator(`[data-row-id="${encrypt ? 'plaintext' : 'ciphertext'}.value"]`).getByRole('cell').allTextContents()).slice(0, 2)).toEqual([fixed, fixed])
+      expect((await sourceRow.getByRole('cell').allTextContents()).slice(0, 2)).toEqual([fixed, fixed])
       await expect(comparison.locator('[data-lane-row]')).toHaveCount(0)
       await expect(comparison.getByRole('combobox')).toHaveValue('1')
       await comparison.getByRole('combobox').selectOption('32')

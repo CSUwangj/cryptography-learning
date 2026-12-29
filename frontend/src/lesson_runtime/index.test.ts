@@ -5,11 +5,12 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it, vi } from 'vitest'
+import { parse, stringify } from 'yaml'
 import { bits, executeWorkerRequest, hex, type BitsValue } from '../crypto_graph'
-import { aesKeyExpansionGraphNodesYaml } from '../../demos/aesKeyExpansionLesson'
-import { aesCipherDemoDocuments } from '../../demos/aes128CipherLesson'
-import { teachingSpnDemoDocuments } from '../../demos/teachingSpnLesson'
+import { classicalV2Documents } from '../../demos/classicalV2Lessons'
+import { genericComparisonDocuments } from '../../demos/genericComparisonLesson'
 import { teachingSpnV2DemoDocuments } from '../../demos/teachingSpnV2Lesson'
+import { visualizerCatalog } from '../visualizers'
 import {
   compileLesson,
   createBrowserLessonSession,
@@ -22,6 +23,35 @@ import {
 
 const fixtureDirectory = join(dirname(fileURLToPath(import.meta.url)), 'fixture')
 const frontendDirectory = join(fixtureDirectory, '..', '..', '..')
+type LessonDraft = {
+  version?: number
+  graphs: { xor: { traceLevel?: string } }
+  steps: Array<{
+    presentation?: Record<string, unknown>
+    visualizer?: { id?: string, bindings?: { trace?: { step?: string } } }
+  }>
+}
+const classicalSubstitution = classicalV2Documents('substitution')
+const mutateLesson = (
+  source: LessonDocuments,
+  mutator: (lesson: LessonDraft) => void,
+  version: 'explicit' | 'omitted' = 'explicit',
+): LessonDocuments => {
+  const lesson: LessonDraft = parse(source.lesson)
+  if (version === 'omitted') delete lesson.version
+  else lesson.version = 2
+  mutator(lesson)
+  return { ...source, lesson: stringify(lesson, { aliasDuplicateObjects: false }) }
+}
+const mutateClassicalLessons = (mutator: (lesson: LessonDraft) => void, version: 'explicit' | 'omitted' = 'explicit'): LessonDocuments =>
+  mutateLesson(classicalSubstitution, mutator, version)
+const mutateFixture = (mutator: (lesson: LessonDraft) => void, version: 'explicit' | 'omitted' = 'explicit'): LessonDocuments =>
+  mutateLesson(fixture(), mutator, version)
+const tracingStepLessons = (owner: string, version: 'explicit' | 'omitted' = 'explicit'): LessonDocuments =>
+  mutateClassicalLessons((lesson) => {
+    lesson.steps[1].visualizer!.bindings!.trace!.step = owner
+  }, version)
+
 const aes128V2Fixture: LessonDocuments = {
   lesson: readFileSync(join(fixtureDirectory, 'aes128-v2.yaml'), 'utf8'),
   locales: Object.fromEntries(['en-US', 'zh-CN'].map((locale) => [locale,
@@ -339,76 +369,8 @@ steps:
     if (!execution.ok) return
     expect(hex(execution.value.outputs['mixed.value'] as never)).toBe('0x0ff0')
     expect(compiled.value.steps.map((step) => step.id)).toEqual(['introduction', 'enter-input', 'calculate', 'identify-operation'])
-    expect(compiled.value.notices).toEqual([{ severity: 'warning', code: 'lesson.schema-v1-deprecated', path: 'version', message: expect.any(String) }])
-    expect(validateLessonDocuments(fixture()).notices).toEqual(compiled.value.notices)
-  })
-
-  it('rejects v2-only projections, parameter constants, tables, and trace metadata in v1 Lessons', () => {
-    const projected = compileLesson({
-      ...fixture(),
-      lesson: fixture().lesson.replace('left: {node: left, port: value}', 'left: {node: left, port: value, bits: [0, 4]}'),
-    })
-    expect(projected).toMatchObject({
-      ok: false,
-      diagnostics: expect.arrayContaining([expect.objectContaining({ code: 'lesson.v2-feature-in-v1' })]),
-    })
-
-    const base = (graph: string, constants = '  mask: {type: {family: bits, size: 8}, encoding: hex, value: "0x01"}') => ({
-      lesson: `version: 1
-id: v1-boundary
-default_locale: en-US
-inputs: {}
-constants:
-${constants}
-graphs:
-${graph}
-steps:
-  - id: intro
-    prose: intro
-`,
-      locales: { 'en-US': 'title: Boundary\nsummary: Boundary.\ntexts: {intro: Intro.}', 'zh-CN': 'title: 边界\nsummary: 边界。\ntexts: {intro: 介绍。}' },
-    })
-    const parameter = compileLesson(base(`  probe:
-    nodes:
-      - {id: source, operation: core.source@1, parameters: {type: {family: bits, size: 8}}}
-      - {id: substitute, operation: spn.substitute@1, inputs: {value: {node: source, port: value}}, parameters: {sBox: {constant: mask}}}
-    outputs: [{node: substitute, port: value}]
-`))
-    expect(parameter).toMatchObject({
-      ok: false,
-      diagnostics: expect.arrayContaining([expect.objectContaining({ code: 'lesson.v2-feature-in-v1' })]),
-    })
-
-    const table = compileLesson(base(
-      '  probe:\n    nodes:\n      - {id: probe, operation: core.source@1, parameters: {type: {family: bits, size: 8}}}\n    outputs: [{node: probe, port: value}]',
-      '  table: {kind: table, entryBits: 2, value: [0, 1, 2, 3]}',
-    ))
-    expect(table).toMatchObject({
-      ok: false,
-      diagnostics: expect.arrayContaining([expect.objectContaining({ code: 'lesson.v2-feature-in-v1' })]),
-    })
-
-    const repeated = compileLesson(base(`  graph:
-    nodes:
-      - {id: source, operation: core.source@1, parameters: {type: {family: bits, size: 8}}}
-      - {id: rounds, repeat: {subgraph: round, count: 2}, inputs: {value: {node: source, port: value}}}
-    outputs: []
-    subgraphs:
-      round:
-        inputs: [{name: value, type: {family: bits, size: 8}}]
-        outputs: [{name: value, type: {family: bits, size: 8}}]
-        nodes:
-          - {id: probe, operation: spn.substitute@1, inputs: {value: {node: '@input', port: value}}, parameters: {sBox: {constant: mask}}}
-          - {id: value, operation: core.output@1, inputs: {value: {node: '@input', port: value}}}
-`))
-    expect(repeated).toMatchObject({
-      ok: false,
-      diagnostics: expect.arrayContaining([expect.objectContaining({ code: 'lesson.v2-feature-in-v1' })]),
-    })
-
-    const compiled = compileLesson(fixture())
-    expect(compiled).toMatchObject({ ok: true })
-    if (compiled.ok) expect(compiled.value.graphs.xor.graph.nodes[0]).not.toHaveProperty('traceParameters')
+    expect(compiled.value.notices).toEqual([])
+    expect(validateLessonDocuments(fixture()).notices).toEqual([])
   })
 
   it('resolves top-level CryptoValue parameter references before source validation', () => {
@@ -451,10 +413,10 @@ steps:
   })
 
   it('rejects graph output projections while consuming resolved repeated exports across Steps', async () => {
-    for (const version of ['version: 1', 'version: 2']) {
+    for (const version of ['version: 2', '']) {
       const outputProjection = compileLesson({
         ...fixture(),
-        lesson: fixture().lesson.replace('version: 1', version).replace('{node: mixed, port: value}', '{node: mixed, port: value, bits: [0, 2]}'),
+        lesson: fixture().lesson.replace('version: 2\n', version ? `${version}\n` : '').replace('{node: mixed, port: value}', '{node: mixed, port: value, bits: [0, 2]}'),
       })
       expect(outputProjection).toMatchObject({
         ok: false,
@@ -575,10 +537,7 @@ steps:
     expect(validateLessonDocuments(documents)).toMatchObject({ ok: true, notices: [], dryRun: { steps: [{ id: 'run' }] } })
   })
 
-  it('rejects version-exclusive and internal v2 fields', () => {
-    const v1Annotations = compileLesson({ ...fixture(), lesson: fixture().lesson.replace('parameters:', 'role: state\n        parameters:') })
-    expect(v1Annotations).toMatchObject({ ok: false, diagnostics: expect.arrayContaining([expect.objectContaining({ code: 'lesson.v2-feature-in-v1' })]) })
-
+  it('rejects internal and retired v2 fields', () => {
     const v2Fields = compileLesson({
       lesson: `version: 2
 id: invalid-v2
@@ -862,7 +821,7 @@ steps:
     if (!compiled.ok) return
     expect(normalizedLesson(browser.value.lesson)).toEqual(normalizedLesson(compiled.value))
 
-    const malformed = { ...fixture(), lesson: fixture().lesson.replace('version: 1', 'version: 3') }
+    const malformed = { ...fixture(), lesson: fixture().lesson.replace('version: 2', 'version: 3') }
     const node = validateLessonDocuments(malformed)
     const browserMalformed = createBrowserLessonSession(malformed, 'zh-CN', i18n.getFixedT('zh-CN', 'translations'))
     expect(node.ok).toBe(false)
@@ -874,6 +833,39 @@ steps:
   it('reads the default locale through the strict Lesson YAML parser', () => {
     expect(lessonDefaultLocale('default_locale : "en-US"')).toBe('en-US')
     expect(lessonDefaultLocale('default_locale: [')).toBeUndefined()
+  })
+
+  it.each(['explicit', 'omitted'] as const)('requires trace bindings to reference an executing Step for %s Lesson versions', (version) => {
+    for (const owner of ['absent', 'inputs']) {
+      const documents = tracingStepLessons(owner, version)
+      const expectedPath = 'steps.1.visualizer.bindings.trace'
+      expect(compileLesson(documents, visualizerCatalog)).toMatchObject({
+        ok: false,
+        diagnostics: expect.arrayContaining([expect.objectContaining({
+          code: 'lesson.invalid-step-reference',
+          path: expectedPath,
+        })]),
+      })
+      const report = validateLessonDocuments(documents, visualizerCatalog)
+      expect(report).toMatchObject({
+        ok: false,
+        diagnostics: expect.arrayContaining([expect.objectContaining({
+          code: 'lesson.invalid-step-reference',
+          path: expectedPath,
+        })]),
+      })
+      expect(report.dryRun).toBeUndefined()
+    }
+  })
+
+  it.each(['explicit', 'omitted'] as const)('accepts trace bindings owned by the current executing Step for %s Lesson versions', (version) => {
+    const documents = tracingStepLessons('encrypt', version)
+    expect(compileLesson(documents, visualizerCatalog)).toMatchObject({ ok: true })
+    expect(validateLessonDocuments(documents, visualizerCatalog)).toMatchObject({
+      ok: true,
+      diagnostics: [],
+      dryRun: expect.anything(),
+    })
   })
 
   it('validates Lesson directories through the Node command', () => {
@@ -904,6 +896,62 @@ steps:
     expect(JSON.parse(missing.stdout)).toMatchObject({ ok: false })
   }, 60_000)
 
+  it.each(['explicit', 'omitted'] as const)('rejects retired v1 graph fields and presentations with migration guidance for %s versions', (version) => {
+    const mutations: Array<(lesson: LessonDraft) => void> = [
+      (lesson) => { lesson.graphs.xor.traceLevel = 'detail' },
+      (lesson) => {
+        lesson.steps[2].presentation = { kind: 'block-cipher', algorithm: 'AES', variant: 128, direction: 'encrypt' }
+      },
+      (lesson) => {
+        lesson.steps[2].presentation = { kind: 'key-expansion', algorithm: 'AES', variant: 128 }
+      },
+      (lesson) => {
+        lesson.steps[2].visualizer = { id: 'teaching-spn@1' }
+      },
+    ]
+    for (const mutate of mutations) {
+      const documents = mutateFixture(mutate, version)
+      const result = compileLesson(documents)
+      expect(result).toMatchObject({
+        ok: false,
+        diagnostics: expect.arrayContaining([expect.objectContaining({ code: 'lesson.v1-feature-in-v2' })]),
+      })
+      if (result.ok) continue
+      const diagnostics = result.diagnostics.filter((item) => item.code === 'lesson.v1-feature-in-v2')
+      expect(diagnostics.length).toBeGreaterThan(0)
+      for (const item of diagnostics) {
+        expect(item.message).toMatch(/retired/i)
+        expect(item.message).toContain('docs/MIGRATION-v2.md')
+        expect(item.message).not.toMatch(/requires Lesson version 1|only supported by version: 1/i)
+      }
+    }
+  })
+
+  it('rejects explicit v1 Lesson documents through the Node command with retirement guidance', () => {
+    const result = spawnSync(process.execPath, ['scripts/validate_lessons.mjs', '../docs/examples/migration/xor-v1'], {
+      cwd: frontendDirectory,
+      encoding: 'utf8',
+      timeout: 15_000,
+    })
+    expect(result.error).toBeUndefined()
+    expect(result.signal).toBeNull()
+    expect(result.status).toBe(1)
+    const report = JSON.parse(result.stdout)
+    expect(report).toMatchObject({
+      ok: false,
+      diagnostics: [expect.objectContaining({
+        code: 'lesson.unsupported-version',
+        path: 'version',
+        span: { file: 'lesson.yaml', line: 1, column: 10 },
+        details: { version: 1 },
+      })],
+      notices: [],
+    })
+    expect(report.diagnostics[0].message).toMatch(/retired/i)
+    expect(report.diagnostics[0].message).toContain('docs/MIGRATION-v2.md')
+    expect(report.dryRun).toBeUndefined()
+  }, 60_000)
+
   it('validates descriptor-free and descriptor-using Lesson directories through the Node command with the Visualizer catalog', () => {
     const root = mkdtempSync(join(tmpdir(), 'validate-lessons-'))
     const validate = (name: string, documents: LessonDocuments) => {
@@ -917,15 +965,45 @@ steps:
       return { status: result.status, report: JSON.parse(result.stdout) }
     }
     try {
-      expect(validate('aes', aesCipherDemoDocuments(128))).toMatchObject({
+      expect(validate('aes', aes128V2Fixture)).toMatchObject({
         status: 0,
-        report: { ok: true, diagnostics: [], dryRun: { steps: [{ id: 'enter-input' }, { id: 'expand-key' }, { id: 'encrypt' }, { id: 'decrypt' }] } },
+        report: { ok: true, diagnostics: [], dryRun: { steps: [{ id: 'schedule' }, { id: 'cipher' }, { id: 'decrypt' }] } },
       })
-      expect(validate('spn', teachingSpnDemoDocuments)).toMatchObject({
+      expect(validate('spn', teachingSpnV2DemoDocuments)).toMatchObject({
         status: 0,
-        report: { ok: true, diagnostics: [], dryRun: { steps: [{ id: 'visualize' }] } },
+        report: { ok: true, diagnostics: [], dryRun: { steps: [{ id: 'execute', check: { kind: 'equal', matched: true } }] } },
       })
-      const unknown = { ...teachingSpnDemoDocuments, lesson: teachingSpnDemoDocuments.lesson.replace('teaching-spn@1', 'unknown-trace@1') }
+      expect(validate('comparison', genericComparisonDocuments)).toMatchObject({
+        status: 0,
+        report: { ok: true, diagnostics: [], dryRun: { steps: [{ id: 'inputs' }, { id: 'compare' }] } },
+      })
+      const dangling = tracingStepLessons('absent')
+      const danglingResult = validate('dangling-trace', dangling)
+      expect(danglingResult).toMatchObject({
+        status: 1,
+        report: {
+          ok: false,
+          diagnostics: expect.arrayContaining([expect.objectContaining({
+            code: 'lesson.invalid-step-reference',
+            path: 'steps.1.visualizer.bindings.trace',
+          })]),
+        },
+      })
+      expect(danglingResult.report.dryRun).toBeUndefined()
+      const unknown = {
+        lesson: `version: 2
+id: unknown-visualizer
+default_locale: en-US
+inputs: {}
+constants: {}
+graphs: {}
+steps:
+  - id: intro
+    prose: intro
+    visualizer: {id: unknown-trace@1, options: {}}
+`,
+        locales: { 'en-US': 'title: Unknown\nsummary: Unknown.\ntexts: {intro: Intro.}' },
+      }
       expect(validate('unknown', unknown)).toMatchObject({
         status: 1,
         report: { ok: false, diagnostics: [{ code: 'lesson.invalid-input', path: 'steps.0.visualizer.id' }] },
@@ -1065,7 +1143,7 @@ steps:
 
   it('executes Caesar policy inputs through the Lesson session without mutating prior snapshots', async () => {
     const documents: LessonDocuments = {
-      lesson: `version: 1
+      lesson: `version: 2
 id: caesar
 default_locale: en-US
 inputs:
@@ -1177,7 +1255,7 @@ texts: {plaintext: 明文, shift: 位移, policy: 策略}
 
   it('decodes hex-block Lesson inputs as exact-length, unprefixed hex and rejects other forms (#84)', () => {
     const documentsFor = (defaultValue: string): LessonDocuments => ({
-      lesson: `version: 1
+      lesson: `version: 2
 id: hex-block-fixture
 default_locale: en-US
 inputs:
@@ -1245,31 +1323,22 @@ steps:
     }
   })
 
-  it('compiles explicit AES presentation metadata on execution steps (#85)', () => {
-    for (const variant of [128, 192, 256] as const) {
-      const result = compileLesson(aesCipherDemoDocuments(variant))
-      expect(result.ok).toBe(true)
-      if (!result.ok) return
-      expect(result.value.steps.map((step) => [step.id, step.presentation])).toEqual([
-        ['enter-input', undefined],
-        ['expand-key', { kind: 'key-expansion', algorithm: 'AES', variant }],
-        ['encrypt', { kind: 'block-cipher', algorithm: 'AES', variant, direction: 'encrypt' }],
-        ['decrypt', { kind: 'block-cipher', algorithm: 'AES', variant, direction: 'decrypt' }],
-      ])
-    }
-
-    const documents = aesCipherDemoDocuments(256)
-    const standaloneSchedule = compileLesson({
-      ...documents,
-      lesson: documents.lesson.replace('kind: block-cipher\n      algorithm: AES\n      variant: 256\n      direction: encrypt', 'kind: key-expansion\n      algorithm: AES\n      variant: 256'),
-    })
-    expect(standaloneSchedule.ok).toBe(true)
-    if (!standaloneSchedule.ok) return
-    expect(standaloneSchedule.value.steps[1].presentation).toEqual({ kind: 'key-expansion', algorithm: 'AES', variant: 256 })
+  it('compiles structural AES v2 presentation metadata on execution steps (#85)', () => {
+    const result = compileLesson(aes128V2Fixture)
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+    expect(result.value.steps.map((step) => [step.id, step.presentation?.kind])).toEqual([
+      ['schedule', 'spn-cipher'],
+      ['cipher', 'spn-cipher'],
+      ['decrypt', 'spn-cipher'],
+    ])
+    expect(result.value.steps[0].presentation).toMatchObject({ kind: 'spn-cipher', mode: 'key-expansion', algorithm: 'AES', variant: 128 })
+    expect(result.value.steps[1].presentation).toMatchObject({ kind: 'spn-cipher', direction: 'encrypt', algorithm: 'AES', variant: 128 })
+    expect(result.value.steps[2].presentation).toMatchObject({ kind: 'spn-cipher', direction: 'decrypt', algorithm: 'AES', variant: 128 })
   })
 
   it('uses stable diagnostics with source locations and rejects forbidden YAML', () => {
-    const unsupported = compileLesson({ ...fixture(), lesson: fixture().lesson.replace('version: 1', 'version: 3') })
+    const unsupported = compileLesson({ ...fixture(), lesson: fixture().lesson.replace('version: 2', 'version: 3') })
     expect(unsupported).toMatchObject({
       ok: false,
       diagnostics: [{ code: 'lesson.unsupported-version', path: 'version', span: { file: 'lesson.yaml', line: 1, column: 10 }, details: { version: 3 } }],
@@ -1285,92 +1354,6 @@ steps:
       diagnostics: expect.arrayContaining([expect.objectContaining({ code: 'lesson.yaml-restriction' })]),
     })
     expect(compileLesson({ ...fixture(), lesson: `version: 1\n${fixture().lesson}` })).toMatchObject({ ok: false, diagnostics: [{ code: 'lesson.yaml-syntax' }] })
-  })
-
-  it('supplies one execution of an AES-shaped key-expansion graph to both a consuming encryption step and its own detail trace (#83)', async () => {
-    // Reuses the demo Lesson's `expand` graph node list (same small Nk=2, Nr=1 key schedule
-    // exercising the AES key-word, rot-word, sub-word, rcon-word, word-xor, round-key
-    // primitives and FIPS-197 node naming) rather than a second, drift-prone copy of it; this
-    // test's own concern is proving the composition, typed round-key outputs, and that one
-    // Lesson execution feeds both an encryption-shaped consumer and the key-expansion trace.
-    const documents: LessonDocuments = {
-      lesson: `version: 1
-id: aes-key-expansion-fixture
-default_locale: en-US
-inputs:
-  key: {type: {family: bits, size: 64}, encoding: hex, default: "0x0011223344556677"}
-  plaintext: {type: {family: bits, size: 128}, encoding: hex, default: "0x000102030405060708090a0b0c0d0e0f"}
-constants: {}
-graphs:
-  expand:
-    traceLevel: detail
-    nodes:
-${aesKeyExpansionGraphNodesYaml}
-    outputs:
-      - {node: round-key-0, port: value}
-      - {node: round-key-1, port: value}
-  encrypt:
-    nodes:
-      - {id: plaintext, operation: core.source@1, parameters: {type: {family: bits, size: 128}}}
-      - {id: roundkey, operation: core.source@1, parameters: {type: {family: bits, size: 128}}}
-      - id: xor
-        operation: core.xor@1
-        inputs:
-          left: {node: plaintext, port: value}
-          right: {node: roundkey, port: value}
-    outputs: [{node: xor, port: value}]
-steps:
-  - id: enter-input
-    inputs:
-      - {input: key, prompt: key}
-      - {input: plaintext, prompt: plaintext}
-  - id: expand-key
-    execute:
-      graph: expand
-      bindings:
-        key.value: {input: key}
-  - id: encrypt
-    execute:
-      graph: encrypt
-      bindings:
-        plaintext.value: {input: plaintext}
-        roundkey.value: {step: expand-key, output: round-key-0.value}
-`,
-      locales: {
-        'en-US': 'title: AES key expansion\nsummary: Expand a key and consume its first round key.\ntexts: {key: Key, plaintext: Plaintext}',
-        'zh-CN': 'title: AES 密钥扩展\nsummary: 扩展密钥并使用其第一轮密钥。\ntexts: {key: 密钥, plaintext: 明文}',
-      },
-    }
-
-    const compiled = compileLesson(documents)
-    expect(compiled.ok).toBe(true)
-
-    const previousWorker = globalThis.Worker
-    globalThis.Worker = WorkerStub as unknown as typeof Worker
-    try {
-      const session = createBrowserLessonSession(documents, 'en-US', i18n.getFixedT('en-US', 'translations'))
-      expect(session.ok).toBe(true)
-      if (!session.ok) return
-      await session.value.next()
-      const result = await session.value.next()
-      expect(result.ok).toBe(true)
-      if (!result.ok) return
-
-      // One Lesson execution pass supplies both: the encryption-shaped step's own output...
-      expect(hex(result.value.snapshots.encrypt.outputs['xor.value'] as never)).toBe('0x0010203040506070f52bdd23b57abf50')
-      // ...and the key-expansion step's full detail trace, with stable round/row identifiers,
-      // available for a key-expansion lane driven by the same execution.
-      const expandTrace = result.value.snapshots['expand-key'].trace as readonly import('../crypto_graph').TraceEvent[]
-      expect(expandTrace.filter((event) => event.path.startsWith('round-key-')).map((event) =>
-        [event.path, event.round, hex(event.value as never)])).toEqual([
-        ['round-key-0', 0, '0x0011223344556677fd22d728b977b15f'],
-        ['round-key-1', 1, '0x0aea187eb39da9215039e513e3a44c32'],
-      ])
-      expect(expandTrace.some((event) => event.path === 'word-2-rot' && event.stage === 'rot-word')).toBe(true)
-      session.value.dispose()
-    } finally {
-      globalThis.Worker = previousWorker
-    }
   })
 
   it('requires every supplied locale to include all referenced text', () => {

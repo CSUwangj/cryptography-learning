@@ -112,7 +112,7 @@ async function holdLessonWorker(page: Page) {
   return { started: started.promise, release: release.resolve }
 }
 
-const caesarLesson = `version: 1
+const caesarLesson = `version: 2
 id: caesar
 default_locale: en-US
 inputs:
@@ -643,6 +643,40 @@ test.describe('Learning Lesson (#30)', () => {
     await expect(recipient.locator('[data-lane-row^="schedule:round-key-"]')).toHaveCount(11)
     await expect(recipient.getByRole('textbox', { name: '原始密钥' })).toHaveCount(0)
     await recipient.close()
+  })
+
+  test('rejects explicit v1 Lesson documents with retirement guidance and no execution', async ({ page }) => {
+    test.skip(!!process.env.PLAYWRIGHT_BASE_URL, 'uses the synthetic Lesson fixture')
+    let executionRequests = 0
+    page.on('request', (request) => {
+      if (request.url().includes('/src/crypto_graph/worker.ts')) executionRequests += 1
+    })
+    await page.route('**/query', async (route) => {
+      const request = route.request().postDataJSON()
+      if (request?.operationName === 'LearningCatalog') {
+        return route.fulfill({ json: { data: { learning: { lessonCategories: [] } } } })
+      }
+      if (request?.operationName !== 'LessonDocuments') {
+        throw new Error(`Unexpected Learning GraphQL operation: ${request?.operationName}`)
+      }
+      await route.fulfill({
+        json: {
+          data: {
+            lessonDocuments: {
+              lesson: lesson.replace(/^version: 2\n/, 'version: 1\n'),
+              locale: locales['en-US'],
+            },
+          },
+        },
+      })
+    })
+
+    await page.goto('/learning/xor-intro')
+    const row = page.getByText(/lesson\.unsupported-version:/)
+    await expect(row).toContainText('Lesson schema v1 has retired. See docs/MIGRATION-v2.md to migrate to version 2.')
+    await expect(page.getByRole('table', { name: 'Graph outputs' })).toHaveCount(0)
+    await expect(page.getByRole('region', { name: /Execution trace|执行轨迹/ })).toHaveCount(0)
+    expect(executionRequests).toBe(0)
   })
 
   test('selects Preserve or Strict policy in Learning', async ({ page }) => {

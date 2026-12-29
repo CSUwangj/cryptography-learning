@@ -11,34 +11,70 @@ import { compileLesson, validateLessonDocuments } from './index'
 const root = join(dirname(fileURLToPath(import.meta.url)), '../../../docs/examples/migration')
 const example = (path: string): string => readFileSync(join(root, path), 'utf8')
 
-it.each([1, 2])('executes the complete documented v%s XOR Lesson with both locales (#114)', (version) => {
+it('executes the complete documented v2 XOR Lesson with both locales (#114)', () => {
   const documents = {
-    lesson: example(`xor-v${version}/lesson.yaml`),
-    locales: { 'en-US': example(`xor-v${version}/locales/en-US.yaml`), 'zh-CN': example(`xor-v${version}/locales/zh-CN.yaml`) },
+    lesson: example('xor-v2/lesson.yaml'),
+    locales: { 'en-US': example('xor-v2/locales/en-US.yaml'), 'zh-CN': example('xor-v2/locales/zh-CN.yaml') },
   }
   const compiled = compileLesson(documents, visualizerCatalog)
   if (!compiled.ok) throw new Error(JSON.stringify(compiled.diagnostics))
-  const notices = version === 1 ? ['lesson.schema-v1-deprecated'] : []
-  expect(compiled.value.notices.map((notice) => notice.code)).toEqual(notices)
+  expect(compiled.value.notices).toEqual([])
   expect(Object.keys(compiled.value.locales)).toEqual(['en-US', 'zh-CN'])
-  expect(validateLessonDocuments(documents, visualizerCatalog)).toMatchObject({ ok: true, diagnostics: [] })
-  const response = executeWorkerRequest({ requestId: `guide-v${version}`, kind: 'execute', payload: {
+  expect(validateLessonDocuments(documents, visualizerCatalog)).toMatchObject({ ok: true, diagnostics: [], notices: [] })
+  const response = executeWorkerRequest({ requestId: 'guide-v2', kind: 'execute', payload: {
     graph: compiled.value.graphs.mix.graph,
     inputs: { 'state.value': compiled.value.inputs.plaintext.default, 'mask.value': compiled.value.constants.mask },
   } })
   if (response.kind !== 'snapshot') throw new Error(JSON.stringify(response))
   expect(hex(response.snapshot.outputs['result.value'] as BitsValue)).toBe('0x12cb')
-  if (version === 2) {
-    expect(response.snapshot.trace.map((event) => ({ path: event.path, value: 'value' in event ? hex(event.value as BitsValue) : undefined }))).toEqual([
-      { path: 'state.value', value: '0x1234' },
-      { path: 'mask.value', value: '0x00ff' },
-      { path: 'mixed.value', value: '0x12cb' },
-      { path: 'result.value', value: '0x12cb' },
-    ])
-    expect(compiled.value.steps[0].presentation).toMatchObject({ kind: 'spn-cipher', labels: { 'core.xor@1': 'mix-label' } })
-    expect(compiled.value.locales['en-US'].texts['mix-label']).toBe('Mix with the mask')
-    expect(compiled.value.locales['zh-CN'].texts['mix-label']).toBe('与掩码异或')
+  expect(response.snapshot.trace.map((event) => ({ path: event.path, value: 'value' in event ? hex(event.value as BitsValue) : undefined }))).toEqual([
+    { path: 'state.value', value: '0x1234' },
+    { path: 'mask.value', value: '0x00ff' },
+    { path: 'mixed.value', value: '0x12cb' },
+    { path: 'result.value', value: '0x12cb' },
+  ])
+  expect(compiled.value.steps[0].presentation).toMatchObject({ kind: 'spn-cipher', labels: { 'core.xor@1': 'mix-label' } })
+  expect(compiled.value.locales['en-US'].texts['mix-label']).toBe('Mix with the mask')
+  expect(compiled.value.locales['zh-CN'].texts['mix-label']).toBe('与掩码异或')
+})
+
+it('rejects the documented v1 XOR root with retirement guidance and no dry run', () => {
+  const documents = {
+    lesson: example('xor-v1/lesson.yaml'),
+    locales: { 'en-US': example('xor-v1/locales/en-US.yaml'), 'zh-CN': example('xor-v1/locales/zh-CN.yaml') },
   }
+  const validation = validateLessonDocuments(documents, visualizerCatalog)
+  expect(validation).toMatchObject({
+    ok: false,
+    notices: [],
+    diagnostics: [expect.objectContaining({
+      code: 'lesson.unsupported-version',
+      path: 'version',
+      span: { file: 'lesson.yaml', line: 1, column: 10 },
+      details: { version: 1 },
+    })],
+  })
+  expect(validation.diagnostics[0].message).toMatch(/retired/i)
+  expect(validation.diagnostics[0].message).toContain('docs/MIGRATION-v2.md')
+  expect(validation.dryRun).toBeUndefined()
+  expect(compileLesson(documents, visualizerCatalog)).toMatchObject({
+    ok: false,
+    diagnostics: [expect.objectContaining({ code: 'lesson.unsupported-version', path: 'version' })],
+  })
+})
+
+it('treats explicit v2 and omitted version identically for the documented XOR Lesson', () => {
+  const explicit = {
+    lesson: example('xor-v2/lesson.yaml'),
+    locales: { 'en-US': example('xor-v2/locales/en-US.yaml'), 'zh-CN': example('xor-v2/locales/zh-CN.yaml') },
+  }
+  const omitted = { ...explicit, lesson: explicit.lesson.replace('version: 2\n', '') }
+  const explicitCompiled = compileLesson(explicit, visualizerCatalog)
+  const omittedCompiled = compileLesson(omitted, visualizerCatalog)
+  if (!explicitCompiled.ok || !omittedCompiled.ok) throw new Error('Expected both equivalent Lessons to compile.')
+  const normalize = (value: unknown): unknown => JSON.parse(JSON.stringify(value, (key, item) => key === 'origin' ? undefined : item))
+  expect(normalize(omittedCompiled.value)).toEqual(normalize(explicitCompiled.value))
+  expect(validateLessonDocuments(omitted, visualizerCatalog)).toEqual(validateLessonDocuments(explicit, visualizerCatalog))
 })
 
 it('preserves the documented five-bit concat value across Steps (#114)', () => {

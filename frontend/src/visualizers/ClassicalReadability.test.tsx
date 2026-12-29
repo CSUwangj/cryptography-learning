@@ -51,12 +51,13 @@ describe('classical visualization readability', () => {
 
   it.each(['encrypt', 'decrypt'] as const)('labels actual input positions and read order for %s, including duplicate Unicode and empty cells', (direction) => {
     const graph: AuthoredGraph = {
+      schema: 2,
       nodes: [
         { id: 'text', operation: 'core.source@1', parameters: { type: { family: 'text' } } },
         { id: 'rows', operation: 'core.source@1', parameters: { type: { family: 'integer', signed: true, safe: true } } },
         { id: 'direction', operation: 'core.source@1', parameters: { type: { family: 'alphabet-direction' } } },
         { id: 'cipher', operation: 'classical.transposition@1', inputs: { text: { node: 'text', port: 'value' }, rows: { node: 'rows', port: 'value' }, direction: { node: 'direction', port: 'value' } } },
-      ], outputs: [{ node: 'cipher', port: 'text' }], traceLevel: 'detail',
+      ], outputs: [{ node: 'cipher', port: 'text' }],
     }
     const compiled = compile(graph)
     if (!compiled.ok) throw new Error('Compilation failed')

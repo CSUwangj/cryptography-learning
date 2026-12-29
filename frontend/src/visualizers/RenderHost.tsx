@@ -1,12 +1,8 @@
 import { useTranslation } from 'react-i18next'
 import React, { useMemo } from 'react'
 import { hex, type CompiledGraph, type AlphabetMapping, type AlphabetPolicyValue, type AlphabetTextValue, type AvalancheComparison, type WorkerExecutionSnapshot } from 'crypto_graph'
-import type { LessonPresentation, LessonValueReference } from '../lesson_runtime'
-import { AvalancheRenderer } from './Avalanche'
+import type { LessonPresentation } from '../lesson_runtime'
 import { classicalCipherPositions, ClassicalCipherRenderer } from './ClassicalCipher'
-import { TeachingSpnRenderer } from './TeachingSpn'
-import { BlockCipherRenderer } from './BlockCipher'
-import { KeyExpansionRenderer } from './KeyExpansion'
 import { ExecutionTraceRenderer, type ExecutionTraceRendererProps } from './ExecutionTrace'
 
 export type RenderHostProps = {
@@ -18,10 +14,6 @@ export type RenderHostProps = {
   readonly compiledGraph?: CompiledGraph
   /** Text values for locale-specific presentation label IDs authored by the Lesson. */
   readonly lessonTexts?: Readonly<Record<string, string>>
-  /** All step snapshots in the lesson; passed so block-cipher can locate the expansion step. */
-  readonly allSnapshots?: Readonly<Record<string, WorkerExecutionSnapshot>>
-  /** bindings map from the Step that produced `execution`, for deriving the schedule step. */
-  readonly executionBindings?: Readonly<Record<string, LessonValueReference>>
   readonly overlay?: ExecutionTraceRendererProps['overlay']
   readonly comparison?: AvalancheComparison
   readonly execution?: WorkerExecutionSnapshot
@@ -88,12 +80,6 @@ class IsolatedRenderer extends React.Component<Pick<RenderHostProps, 'comparison
 }
 
 export const RenderHost: React.FC<RenderHostProps> = (props) => {
-  // Block-cipher overlay: derive the expansion step from the cipher step's round-key bindings.
-  const roundKeySource = props.presentation?.kind === 'block-cipher'
-    ? Object.values(props.executionBindings ?? {}).find((reference): reference is Extract<LessonValueReference, { readonly step: string }> =>
-      'step' in reference && reference.output.startsWith('round-key-'))
-    : undefined
-  const keyScheduleExecution = roundKeySource && props.allSnapshots?.[roundKeySource.step]
   const presentation = useMemo(() => props.presentation?.labels && props.lessonTexts
     ? { ...props.presentation, labels: Object.fromEntries(Object.entries(props.presentation.labels).map(([identity, textId]) => [identity, props.lessonTexts![textId] ?? textId])) }
     : props.presentation, [props.presentation, props.lessonTexts])
@@ -104,7 +90,7 @@ export const RenderHost: React.FC<RenderHostProps> = (props) => {
     ...(props.overlay.presentation.labels && props.lessonTexts ? { labels: Object.fromEntries(Object.entries(props.overlay.presentation.labels).map(([identity, textId]) => [identity, props.lessonTexts![textId] ?? textId])) } : {}),
   } }, [props.overlay?.anchors, props.overlay?.execution, props.overlay?.comparison, props.overlay?.avalancheSources, props.overlay?.graph, props.overlay?.presentation, props.lessonTexts])
   return <IsolatedRenderer comparison={props.comparison} execution={props.execution} key={props.executionIdentity}>
-    {props.comparison && props.compiledGraph?.graph.schema === 2
+    {props.comparison && props.compiledGraph
       ? <ExecutionTraceRenderer
         execution={props.comparison.executions.baseline}
         comparison={props.comparison}
@@ -115,57 +101,30 @@ export const RenderHost: React.FC<RenderHostProps> = (props) => {
         spn={spn}
         overlay={overlay}
       />
-      : presentation?.kind === 'block-cipher' && props.execution
-        ? <BlockCipherRenderer
+      : presentation?.kind === 'spn-cipher' && props.execution
+        ? <ExecutionTraceRenderer
           execution={props.execution}
           executionIdentity={props.executionIdentity}
-          presentation={presentation}
-          keyScheduleExecution={keyScheduleExecution}
+          primitiveLabels={presentation.labels}
+          spn={spn}
+          overlay={overlay}
         />
-        : presentation?.kind === 'key-expansion' && props.execution
-          ? <KeyExpansionRenderer
+        : !props.invocation && props.execution
+          ? <ExecutionTraceRenderer
             execution={props.execution}
             executionIdentity={props.executionIdentity}
-            presentation={presentation}
+            primitiveLabels={presentation?.labels}
           />
-          : presentation?.kind === 'spn-cipher' && (presentation.mode === 'key-expansion' || presentation.rowOrder) && props.execution && props.compiledGraph
-            ? <ExecutionTraceRenderer
-              execution={props.execution}
-              executionIdentity={props.executionIdentity}
-              primitiveLabels={presentation.labels}
-              spn={spn}
-              overlay={overlay}
+          : props.invocation?.id === 'classical-cipher@1' && props.classicalCipher
+            ? <ClassicalCipherRenderer
+              {...props.classicalCipher}
+              positions={classicalCipherPositions(
+                props.classicalCipher.input,
+                props.classicalCipher.output,
+                props.classicalCipher.mapping,
+              )}
+              reducedMotion={props.reducedMotion}
             />
-            : !props.invocation && props.execution
-              ? <ExecutionTraceRenderer
-                execution={props.execution}
-                executionIdentity={props.executionIdentity}
-                primitiveLabels={presentation?.labels}
-              />
-              : props.invocation?.id === 'avalanche@1' && props.comparison
-                ? <AvalancheRenderer
-                  comparison={props.comparison}
-                  executionIdentity={props.executionIdentity}
-                />
-                : props.invocation?.id === 'teaching-spn@1' && props.execution
-                  ? <TeachingSpnRenderer
-                    execution={props.execution}
-                    executionIdentity={props.executionIdentity}
-                  />
-                  : props.invocation?.id === 'classical-cipher@1' && props.classicalCipher
-                    ? <ClassicalCipherRenderer
-                      {...props.classicalCipher}
-                      caesar={props.compiledGraph?.graph.schema === 2 ? props.classicalCipher.caesar : undefined}
-                      direct={props.compiledGraph?.graph.schema === 2 && props.classicalCipher.direct}
-                      vigenereKey={props.compiledGraph?.graph.schema === 2 ? props.classicalCipher.vigenereKey : undefined}
-                      affine={props.compiledGraph?.graph.schema === 2 ? props.classicalCipher.affine : undefined}
-                      positions={classicalCipherPositions(
-                        props.classicalCipher.input,
-                        props.classicalCipher.output,
-                        props.classicalCipher.mapping,
-                      )}
-                      reducedMotion={props.reducedMotion}
-                    />
-                    : <Fallback comparison={props.comparison} execution={props.execution} />}
+            : <Fallback comparison={props.comparison} execution={props.execution} />}
   </IsolatedRenderer>
 }

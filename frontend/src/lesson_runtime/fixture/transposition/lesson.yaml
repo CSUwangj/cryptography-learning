@@ -1,4 +1,4 @@
-version: 1
+version: 2
 id: transposition
 default_locale: en-US
 inputs:
@@ -28,7 +28,6 @@ graphs:
           rows: {node: rows, port: value}
           direction: {node: direction, port: value}
     outputs: [{node: result, port: text}]
-    traceLevel: detail
 steps:
   - id: enter-inputs
     inputs:

@@ -8,9 +8,8 @@ import { compileLesson } from '../lesson_runtime'
 import { caesarV2Documents } from '../../demos/caesarLesson'
 import { RenderHost, visualizerCatalog, type RenderHostProps } from './index'
 
-const realCaesar = (version: 1 | 2 = 2, documents = caesarV2Documents, shift = -1): RenderHostProps => {
-  const document = documents.lesson.replace('version: 2', `version: ${version}`)
-  const compiled = compileLesson({ ...documents, lesson: version === 1 ? document.replace('  cipher:\n', '  cipher:\n    traceLevel: detail\n') : document }, visualizerCatalog)
+const realCaesar = (documents = caesarV2Documents, shift = -1): RenderHostProps => {
+  const compiled = compileLesson(documents, visualizerCatalog)
   if (!compiled.ok) throw new Error(JSON.stringify(compiled.diagnostics))
   const lesson = compiled.value
   const graph = lesson.graphs.cipher
@@ -38,18 +37,12 @@ it.each(['en-US', 'zh-CN'])('renders real custom-alphabet reverse output with ve
   expect(view.queryByText(/Drag to preview|拖动预览/)).not.toBeInTheDocument()
 })
 
-it('keeps the new key presentation out of v1 even when supplied new control metadata', () => {
-  const view = render(<I18nextProvider i18n={i18n.cloneInstance({ lng: 'en-US' })}><RenderHost {...realCaesar(1)} /></I18nextProvider>)
-  expect(view.getByText('α → 😀')).toBeVisible()
-  expect(view.queryByText('Committed shift: -1')).not.toBeInTheDocument()
-})
-
 it.each([true, false])('shows retained composed Caesar output instead of inferring it from one key, reduced motion %s', (reducedMotion) => {
   const lesson = parse(caesarV2Documents.lesson)
   const nodes = lesson.graphs.cipher.nodes
   const rotated = nodes.pop()
   nodes.push({ ...structuredClone(rotated), id: 'first' }, { ...rotated, inputs: { ...rotated.inputs, text: { node: 'first', port: 'text' } } })
-  const props = realCaesar(2, { ...caesarV2Documents, lesson: stringify(lesson) }, 1)
+  const props = realCaesar({ ...caesarV2Documents, lesson: stringify(lesson) }, 1)
   expect(props.execution?.outputs['rotated.text']).toMatchObject({ symbols: [...'γδα ?'] })
   const view = render(<I18nextProvider i18n={i18n.cloneInstance({ lng: 'en-US' })}><RenderHost {...props} reducedMotion={reducedMotion} /></I18nextProvider>)
   for (const [input, output, source, target] of [['α', 'γ', 0, 2], ['β', 'δ', 1, 3], ['δ', 'α', 3, 0]] as const) {

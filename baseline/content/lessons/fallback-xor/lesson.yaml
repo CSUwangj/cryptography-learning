@@ -1,4 +1,4 @@
-version: 1
+version: 2
 id: fallback-xor
 default_locale: en-US
 inputs:
@@ -29,7 +29,6 @@ graphs:
           right: {node: right, port: value}
     outputs:
       - {node: mixed, port: value}
-    traceLevel: summary
 steps:
   - id: introduction
     prose: introduction

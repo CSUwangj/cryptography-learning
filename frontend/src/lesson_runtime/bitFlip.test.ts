@@ -4,7 +4,7 @@ import { hex } from '../crypto_graph'
 import { compileLesson, createBrowserLessonSession, type LessonDocuments } from './index'
 
 const documents: LessonDocuments = {
-  lesson: `version: 1
+  lesson: `version: 2
 id: bit-flip-experiment
 default_locale: en-US
 constants: {}

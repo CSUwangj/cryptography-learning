@@ -1,10 +1,9 @@
 import type { TFunction } from 'i18next'
 import { useTranslation } from 'react-i18next'
 import React, { useMemo } from 'react'
-import { hex, type AvalancheComparison, type CompiledGraph, type BitsValue, type CryptoValue, type TraceCheckpoint, type TraceEvent, type WorkerExecutionSnapshot } from 'crypto_graph'
+import { hex, type AvalancheComparison, type CompiledGraph, type BitsValue, type CryptoValue, type TraceEvent, type WorkerExecutionSnapshot } from 'crypto_graph'
 import type { LessonPresentation } from '../lesson_runtime'
 import { learningColors, LearningPresentationView, type LearningDiagnostic, type LearningPresentation, type LearningRow } from '../ui/learning'
-import { PermutationVisual } from './OperationVisuals'
 
 export type ExecutionTraceRendererProps = {
   readonly execution: WorkerExecutionSnapshot
@@ -34,28 +33,17 @@ const valueText = (value: CryptoValue | undefined): string => {
 }
 
 const stageLabel = (
-  event: TraceEvent | TraceCheckpoint,
+  event: Pick<TraceEvent, 'primitive' | 'round'>,
   t: TFunction<'visualizers'>,
-  outputs: WorkerExecutionSnapshot['outputs'],
   primitiveLabels: Readonly<Record<string, string>> | undefined,
 ): string => {
-  if (event.path === 'plaintext') return t('executionTrace.plaintextInput')
-  if (event.path === 'ciphertext') return t('executionTrace.ciphertextInput')
-  if (event.path === 'output') return t('executionTrace.output')
-  if ('summary' in event) return `${event.path in outputs ? t('executionTrace.output') : t('executionTrace.checkpoint')} (${event.path})`
-  if (!event.stage && event.primitive) {
-    const label = primitiveLabels?.[event.primitive] ?? t(event.primitive, { ns: 'primitives', keyPrefix: '', keySeparator: false, defaultValue: t('executionTrace.unnamed') })
-    return event.round === undefined ? label : `${label} ${event.round}`
-  }
-  if (!event.stage) return `${event.path in outputs ? t('executionTrace.output') : t('executionTrace.checkpoint')} (${event.path})`
-  const round = event.round
-  return round === undefined ? t(`executionTrace.stages.${event.stage}`) : `${t(`executionTrace.stages.${event.stage}`)} ${round}`
+  if (!event.primitive) return t('executionTrace.unnamed')
+  const label = primitiveLabels?.[event.primitive] ?? t(event.primitive, { ns: 'primitives', keyPrefix: '', keySeparator: false, defaultValue: t('executionTrace.unnamed') })
+  return event.round === undefined ? label : `${label} ${event.round}`
 }
 
-const operationDetail = (event: TraceEvent | TraceCheckpoint, t: TFunction<'visualizers'>): React.ReactNode => {
-  const operation = 'operation' in event ? event.operation : undefined
-  if (operation?.permutation) return <PermutationVisual permutation={operation.permutation} />
-  if (operation?.sBox) return `${t('executionTrace.sBox')}: ${operation.sBox.map((entry) => entry.toString(16)).join(' ')}`
+const operationDetail = (event: TraceEvent, t: TFunction<'visualizers'>): React.ReactNode => {
+  const operation = event.operation
   if (operation?.grid) {
     const grid = operation.grid
     const symbolText = (cell: string) => cell === ' ' ? t('executionTrace.spaceMarker') : cell
@@ -80,25 +68,18 @@ const operationDetail = (event: TraceEvent | TraceCheckpoint, t: TFunction<'visu
 
 /**
  * Descriptor-free rendering for any ordinary execution trace: every retained trace event becomes
- * one row labeled from its semantic stage and round, so new algorithms need no renderer descriptor.
- * Internal key-schedule words stay trace metadata; their presence without presentation metadata
- * is reported instead of rendered as a word log.
+ * one row labeled from its primitive and round, so new algorithms need no renderer descriptor.
  */
 export const executionTracePresentation = (execution: WorkerExecutionSnapshot, t: TFunction<'visualizers'>, executionIdentity: string, primitiveLabels?: Readonly<Record<string, string>>): LearningPresentation => {
-  const events = execution.trace.filter((event) => !('word' in event && event.word !== undefined))
-  const modeMissingDiagnostic: LearningDiagnostic | undefined = events.length < execution.trace.length
-    ? { code: 'presentation.key-expansion-mode-missing', message: t('executionTrace.modeMissing'), path: 'presentation' }
-    : undefined
-  const rows: LearningRow[] = events.map((event) => {
+  const rows: LearningRow[] = execution.trace.map((event) => {
     const detail = operationDetail(event, t)
-    const value = 'summary' in event ? execution.outputs[event.path] : event.value
     return {
       id: event.path,
-      label: stageLabel(event, t, execution.outputs, primitiveLabels),
-      ...(!('summary' in event) && !event.value ? { state: 'incomplete' as const } : {}),
+      label: stageLabel(event, t, primitiveLabels),
+      ...(!event.value ? { state: 'incomplete' as const } : {}),
       cells: [
-        { value: 'round' in event && event.round !== undefined ? event.round : '—' },
-        { value: valueText(value) },
+        { value: event.round !== undefined ? event.round : '—' },
+        { value: valueText(event.value) },
       ],
       ...(detail ? { detail } : {}),
     }
@@ -111,7 +92,7 @@ export const executionTracePresentation = (execution: WorkerExecutionSnapshot, t
       details: { retained: execution.traceStatus.retained, dropped: execution.traceStatus.dropped },
     }
     : undefined
-  const diagnostics = [modeMissingDiagnostic, traceIncompleteDiagnostic].filter((item): item is LearningDiagnostic => item !== undefined)
+  const diagnostics = traceIncompleteDiagnostic ? [traceIncompleteDiagnostic] : []
   const warnings = execution.warnings?.map((warning) => ({
     ...warning,
     message: warning.code === 'cipher.transposition-short-input'
@@ -121,7 +102,6 @@ export const executionTracePresentation = (execution: WorkerExecutionSnapshot, t
   const allDiagnostics = [...diagnostics, ...warnings]
   return {
     title: t('executionTrace.title'),
-    instructions: modeMissingDiagnostic?.message,
     executionIdentity,
     diagnostics: allDiagnostics.length ? allDiagnostics : undefined,
     sections: [
@@ -205,7 +185,7 @@ const spnPresentation = (execution: WorkerExecutionSnapshot, t: TFunction<'visua
       kind: 'trace', caption: schedule ? t('keyExpansion.flow') : t('teachingSpn.flow'),
       headers: [t('keyExpansion.stage'), t('keyExpansion.round'), comparison ? `${t('avalanche.baseline')} | ${t('avalanche.changed')}` : t('keyExpansion.value'), t('keyExpansion.bits')],
       rows: events.map((event, index) => {
-        const label = event.role === 'round-key' ? `${t('keyExpansion.roundKey')} ${event.round}` : stageLabel(event, t, execution.outputs, primitiveLabels)
+        const label = event.role === 'round-key' ? `${t('keyExpansion.roundKey')} ${event.round}` : stageLabel(event, t, primitiveLabels)
         const pair = pairs.get(event.path)
         return {
           id: event.path, label,

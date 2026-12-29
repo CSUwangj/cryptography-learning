@@ -42,13 +42,9 @@ const legacyImports = {
   'src/terminal/Terminal.test.tsx': ['../app/i18n'],
   'src/terminal/browser/harness.tsx': ['../../app/i18n'],
   'src/ui/Error.test.tsx': ['../app/i18n'],
-  'src/visualizers/Avalanche.tsx': ['../ui/learning'],
-  'src/visualizers/BlockCipher.tsx': ['../ui/learning'],
   'src/visualizers/ClassicalCipher.tsx': ['../ui/learning'],
   'src/visualizers/ClassicalReadability.test.tsx': ['../app/i18n'],
   'src/visualizers/ExecutionTrace.tsx': ['../ui/learning'],
-  'src/visualizers/KeyExpansion.tsx': ['../ui/learning'],
-  'src/visualizers/TeachingSpn.tsx': ['../ui/learning'],
   'src/visualizers/aesV2.test.ts': [
     '../app/i18n',
     '../lesson_runtime/fixture/aes-avalanche-v2',
@@ -65,12 +61,8 @@ const legacyImports = {
   ],
   'src/visualizers/comparison.test.tsx': ['../app/i18n'],
   'src/visualizers/i18n.test.tsx': ['../app/i18n'],
-  'src/visualizers/index.test.ts': [
-    '../app/i18n',
-    '../ui/learning',
-  ],
+  'src/visualizers/index.test.ts': ['../app/i18n'],
   'src/visualizers/keyAvalanche.test.tsx': ['../lesson_runtime/fixture/aes128-v2.yaml?raw'],
-  'src/visualizers/migration.test.tsx': ['../app/i18n'],
   'src/visualizers/overlay.test.tsx': [
     '../app/i18n',
     '../lesson_runtime/fixture/overlay-three-anchor-v2-locales/en-US.yaml?raw',
@@ -87,7 +79,6 @@ const legacyImports = {
     '../lesson_runtime/fixture/teaching-spn-v2.yaml?raw',
     '../ui/learning',
   ],
-  'src/visualizers/traceFlow.tsx': ['../ui/learning'],
 }
 
 const mappingLayers = new Set([

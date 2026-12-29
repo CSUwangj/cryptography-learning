@@ -32,6 +32,7 @@ const source = (id: string, value: ReturnType<typeof bits>) => ({
 })
 
 const xorGraph = (): AuthoredGraph => ({
+  schema: 2,
   nodes: [
     source('left', bits(16, Uint8Array.of(0x0f, 0x0f))),
     source('right', bits(16, Uint8Array.of(0x00, 0xff))),
@@ -43,6 +44,34 @@ const xorGraph = (): AuthoredGraph => ({
   ],
   outputs: [{ node: 'xor', port: 'value' }],
 })
+
+const aesEncryptCheckpoints = (rounds: number): readonly (readonly [string, string])[] => {
+  const rows: Array<readonly [string, string]> = [
+    ['plaintext.value', 'core.source@1'],
+    ['cipher-0-add-round-key.value', 'core.xor@1'],
+  ]
+  for (let round = 1; round <= rounds; round += 1) {
+    rows.push([`cipher-${round}-sub-bytes.value`, 'aes.sub-bytes@1'])
+    rows.push([`cipher-${round}-shift-rows.value`, 'aes.shift-rows@1'])
+    if (round < rounds) rows.push([`cipher-${round}-mix-columns.value`, 'aes.mix-columns@1'])
+    rows.push([`cipher-${round}-add-round-key.value`, 'core.xor@1'])
+  }
+  return rows
+}
+
+const aesDecryptCheckpoints = (rounds: number): readonly (readonly [string, string])[] => {
+  const rows: Array<readonly [string, string]> = [
+    ['ciphertext.value', 'core.source@1'],
+    [`cipher-${rounds}-add-round-key.value`, 'core.xor@1'],
+  ]
+  for (let round = rounds - 1; round >= 0; round -= 1) {
+    rows.push([`cipher-${round}-inv-shift-rows.value`, 'aes.inv-shift-rows@1'])
+    rows.push([`cipher-${round}-inv-sub-bytes.value`, 'aes.inv-sub-bytes@1'])
+    rows.push([`cipher-${round}-add-round-key.value`, 'core.xor@1'])
+    if (round > 0) rows.push([`cipher-${round}-inv-mix-columns.value`, 'aes.inv-mix-columns@1'])
+  }
+  return rows
+}
 
 describe('CryptoGraph Worker request deadline (#124)', () => {
   class ControlledWorker extends EventTarget {
@@ -592,12 +621,13 @@ describe('CryptoGraph compile/execute seam (#26)', () => {
     expect(result).toMatchObject({ ok: false, diagnostics: expect.arrayContaining([expect.objectContaining({ code: 'graph.unresolved-type' })]) })
   })
 
-  it('keeps v2-only inference and lineage fields absent from a v1 compile result', () => {
+  it('publishes v2 output types and lineage for every supported graph', () => {
     const compiled = compile(xorGraph())
     expect(compiled.ok).toBe(true)
     if (!compiled.ok) return
-    expect(compiled.value.outputTypes).toBeUndefined()
-    expect(compiled.value.lineage).toBeUndefined()
+    expect(compiled.value.schema).toBe(2)
+    expect(compiled.value.outputTypes?.['xor.value']).toEqual({ family: 'bits', size: 16 })
+    expect(compiled.value.lineage?.length).toBe(32)
   })
 
   it('preserves external and previous projections, annotations, and trace refs across repeats', () => {
@@ -821,10 +851,10 @@ describe('CryptoGraph compile/execute seam (#26)', () => {
     expect(result.ok).toBe(true)
     if (!result.ok) return
     expect(hex(result.value.outputs['xor.value'] as ReturnType<typeof bits>)).toBe('0x0ff0')
-    expect(result.value.trace).toEqual([
-      { path: 'left.value', stage: 'output', summary: 'left.value' },
-      { path: 'right.value', stage: 'output', summary: 'right.value' },
-      { path: 'xor.value', stage: 'output', summary: 'xor.value' },
+    expect(result.value.trace.map((event) => [event.path, 'primitive' in event ? event.primitive : undefined, 'value' in event && event.value ? hex(event.value as ReturnType<typeof bits>) : undefined])).toEqual([
+      ['left.value', 'core.source@1', '0x0f0f'],
+      ['right.value', 'core.source@1', '0x00ff'],
+      ['xor.value', 'core.xor@1', '0x0ff0'],
     ])
   })
 
@@ -896,42 +926,6 @@ describe('CryptoGraph compile/execute seam (#26)', () => {
     expect(execution).toMatchObject({
       ok: false,
       diagnostics: [{ code: 'invalid-execution-input', details: { expectedBits: 8, actualBits: 16 } }],
-    })
-  })
-
-  it('keeps v1 primitive trace parameters aligned with the compiled operation', () => {
-    const compiled = compile({
-      traceLevel: 'detail',
-      nodes: [
-        source('input', bits(16, Uint8Array.of(0x12, 0x34))),
-        { id: 'round.1/permute', operation: 'spn.permute@1', inputs: { value: { node: 'input', port: 'value' } }, parameters: { permutation: [3, 0, 1, 2] } },
-      ],
-      outputs: [{ node: 'round.1/permute', port: 'value' }],
-    })
-    expect(compiled.ok).toBe(true)
-    if (!compiled.ok) return
-    compiled.value.graph.nodes[1].parameters!.permutation = null
-
-    const execution = compiled.value.execute()
-    expect(execution).toMatchObject({ ok: true, value: { trace: expect.arrayContaining([expect.objectContaining({ operation: { permutation: [3, 0, 1, 2] } })]) } })
-  })
-
-  it('preserves v1 trace metadata for byte permutations using legacy round paths', () => {
-    const compiled = compile({
-      traceLevel: 'detail',
-      nodes: [
-        source('input', bits(32, Uint8Array.of(0x10, 0x20, 0x30, 0x40))),
-        { id: 'round.1/permute', operation: 'core.permute-bytes@1', inputs: { value: { node: 'input', port: 'value' } }, parameters: { permutation: [1, 0, 2, 3] } },
-      ],
-      outputs: [{ node: 'round.1/permute', port: 'value' }],
-    })
-    expect(compiled.ok).toBe(true)
-    if (!compiled.ok) return
-
-    const execution = compiled.value.execute()
-    expect(execution).toMatchObject({
-      ok: true,
-      value: { trace: expect.arrayContaining([expect.objectContaining({ operation: { permutation: [1, 0, 2, 3] } })]) },
     })
   })
 
@@ -1023,6 +1017,7 @@ describe('CryptoGraph compile/execute seam (#26)', () => {
 
   it('transposes Unicode text with incomplete rows in both directions', () => {
     const graph = (): AuthoredGraph => ({
+      schema: 2,
       nodes: [
         { id: 'text', operation: 'core.source@1', parameters: { type: { family: 'text' } } },
         { id: 'rows', operation: 'core.source@1', parameters: { type: { family: 'integer', signed: true, safe: true } } },
@@ -1044,12 +1039,12 @@ describe('CryptoGraph compile/execute seam (#26)', () => {
   })
 
   it('preserves duplicate positions and reports short inputs and invalid rows', () => {
-    const graph: AuthoredGraph = { nodes: [
+    const graph: AuthoredGraph = { schema: 2, nodes: [
       { id: 'text', operation: 'core.source@1', parameters: { type: { family: 'text' } } },
       { id: 'rows', operation: 'core.source@1', parameters: { type: { family: 'integer', signed: true, safe: true } } },
       { id: 'direction', operation: 'core.source@1', parameters: { type: { family: 'alphabet-direction' } } },
       { id: 'cipher', operation: 'classical.transposition@1', inputs: { text: { node: 'text', port: 'value' }, rows: { node: 'rows', port: 'value' }, direction: { node: 'direction', port: 'value' } } },
-    ], outputs: [{ node: 'cipher', port: 'text' }], traceLevel: 'detail' }
+    ], outputs: [{ node: 'cipher', port: 'text' }] }
     const compiled = compile(graph)
     expect(compiled.ok).toBe(true)
     if (!compiled.ok) return
@@ -1238,8 +1233,8 @@ describe('Classical cipher operations (#65)', () => {
 })
 
 describe('Teaching SPN fixture (#27)', () => {
-  it('executes fixed rounds with stable, selected traces', () => {
-    const compiled = compile({ ...teachingSpnGraph, traceLevel: 'detail' })
+  it('executes fixed rounds with stable annotated traces', () => {
+    const compiled = compile(teachingSpnGraph)
     expect(compiled.ok).toBe(true)
     if (!compiled.ok) return
 
@@ -1251,39 +1246,24 @@ describe('Teaching SPN fixture (#27)', () => {
 
     expect(hex(Object.values(first.value.outputs)[0] as ReturnType<typeof bits>)).toBe('0xcb45')
     expect(first.value.trace.map((event) => [event.path, 'value' in event && event.value && hex(event.value as ReturnType<typeof bits>)])).toEqual([
-      ['plaintext', '0x1234'],
-      ['round.1/key', '0x0f0f'],
-      ['round.1/key-mix', '0x1d3b'],
-      ['round.1/substitute', '0x491c'],
-      ['round.1/permute', '0x419c'],
-      ['round.1/output', '0x419c'],
-      ['round.2/key', '0xf0f0'],
-      ['round.2/key-mix', '0xb16c'],
-      ['round.2/substitute', '0xc4b5'],
-      ['round.2/permute', '0xcb45'],
-      ['round.2/output', '0xcb45'],
-      ['output', '0xcb45'],
+      ['state.value', '0x1234'],
+      ['round.1/key.value', '0x0f0f'],
+      ['round.1/key-mix.value', '0x1d3b'],
+      ['round.1/substitute.value', '0x491c'],
+      ['round.1/permute.value', '0x419c'],
+      ['round.2/key.value', '0xf0f0'],
+      ['round.2/key-mix.value', '0xb16c'],
+      ['round.2/substitute.value', '0xc4b5'],
+      ['round.2/permute.value', '0xcb45'],
     ])
-    const trace = first.value.trace as readonly import('./index').TraceEvent[]
+    const trace = first.value.trace as readonly TraceEvent[]
     const clonedTrace = structuredClone(trace)
     expect(hex(clonedTrace[0].value as ReturnType<typeof bits>)).toBe('0x1234')
     expect(JSON.parse(JSON.stringify(serializeTrace(trace)))[0].value).toEqual({
       type: { family: 'bits', size: 16 },
       hex: '0x1234',
     })
-    expect(trace.find((event) => event.stage === 'permute')?.operation).toEqual({ permutation: [0, 2, 1, 3] })
-
-    for (const [level, paths] of [
-      ['summary', [['output', '0xcb45']]],
-      ['round', [['round.1/output', '0x419c'], ['round.2/output', '0xcb45'], ['output', '0xcb45']]],
-    ] as const) {
-      const selected = compile({ ...teachingSpnGraph, traceLevel: level })
-      expect(selected.ok).toBe(true)
-      if (!selected.ok) continue
-      const execution = selected.value.execute()
-      expect(execution.ok).toBe(true)
-      if (execution.ok) expect(execution.value.trace.map((event) => [event.path, 'value' in event && event.value && hex(event.value as ReturnType<typeof bits>)])).toEqual(paths)
-    }
+    expect(trace.find((event) => event.primitive === 'spn.permute@1')?.parameters).toEqual({ permutation: [0, 2, 1, 3] })
   })
 
   it('rejects invalid SPN structures at compilation', () => {
@@ -1332,11 +1312,14 @@ describe('Teaching SPN fixture (#27)', () => {
       ...teachingSpnGraph,
       nodes: [{ id: 'rounds', repeat: { subgraph: 'round', count: 2 }, inputs: {} }],
     })).toBe('graph.structural-mismatch')
-    expect(invalid({ ...teachingSpnGraph, traceLevel: 'all' as never })).toBe('trace.unsupported-level')
+    const retired = { ...teachingSpnGraph }
+    Reflect.set(retired, 'traceLevel', 'all')
+    expect(invalid(retired)).toBe('lesson.v1-feature-in-v2')
   })
 
   it('binds each repeated subgraph input and exposes each declared output', () => {
     const repeated: AuthoredGraph = {
+      schema: 2,
       nodes: [
         source('left', bits(16, Uint8Array.of(0x0f, 0x0f))),
         source('right', bits(16, Uint8Array.of(0x00, 0xff))),
@@ -1399,12 +1382,12 @@ describe('CryptoGraph Worker contract (#28)', () => {
 
   it('compares semantic checkpoints with avalanche difference data', () => {
     const graph = (value: ReturnType<typeof bits>): AuthoredGraph => ({
+      schema: 2,
       nodes: [
         source('input', value),
         { id: 'output', operation: 'core.output@1', inputs: { value: { node: 'input', port: 'value' } } },
       ],
       outputs: [{ node: 'output', port: 'value' }],
-      traceLevel: 'summary',
     })
     const response = executeWorkerRequest({
       requestId: 'avalanche-fixture',
@@ -1417,14 +1400,13 @@ describe('CryptoGraph Worker contract (#28)', () => {
 
     expect(response.kind).toBe('comparison')
     if (response.kind !== 'comparison') return
-    expect(response.comparison.checkpoints).toHaveLength(1)
-    expect(response.comparison.checkpoints[0]).toMatchObject({
-      path: 'output',
-      changedBits: 8,
-      ratio: 0.5,
-    })
-    if (!response.comparison.checkpoints[0].complete) return
-    expect(hex(response.comparison.checkpoints[0].mask)).toBe('0x0ff0')
+    expect(response.comparison.checkpoints).toMatchObject([
+      { path: 'input.value', changedBits: 8, ratio: 0.5 },
+      { path: 'output.value', changedBits: 8, ratio: 0.5 },
+    ])
+    const checkpoint = response.comparison.checkpoints.find(({ path }) => path === 'output.value')
+    if (!checkpoint?.complete) return
+    expect(hex(checkpoint.mask)).toBe('0x0ff0')
     expect(response.comparison).toMatchObject({
       truncated: false,
       executions: {
@@ -1438,13 +1420,13 @@ describe('CryptoGraph Worker contract (#28)', () => {
     const response = executeWorkerRequest({
       requestId: 'truncated-trace',
       kind: 'execute',
-      payload: { graph: { ...teachingSpnGraph, traceLevel: 'detail' }, limits: { traceEvents: 1 } },
+      payload: { graph: teachingSpnGraph, limits: { traceEvents: 1 } },
     })
 
     expect(response.kind).toBe('snapshot')
     if (response.kind !== 'snapshot') return
     expect(response.snapshot.trace).toHaveLength(1)
-    expect(response.snapshot.traceStatus).toEqual({ truncated: true, retained: 1, dropped: 11 })
+    expect(response.snapshot.traceStatus).toEqual({ truncated: true, retained: 1, dropped: 8 })
   })
 
   it('retains raw snapshots when a comparison trace is incomplete', () => {
@@ -1460,15 +1442,15 @@ describe('CryptoGraph Worker contract (#28)', () => {
       requestId: 'incomplete-comparison',
       kind: 'compare',
       payload: {
-        left: { graph: { ...teachingSpnGraph, traceLevel: 'detail' }, limits: { traceEvents: 1 } },
-        right: { graph: { ...teachingSpnGraph, traceLevel: 'detail' } },
+        left: { graph: teachingSpnGraph, limits: { traceEvents: 1 } },
+        right: { graph: teachingSpnGraph },
       },
     })
     expect(incomplete).toMatchObject({
       kind: 'comparison',
       comparison: {
         truncated: true,
-        checkpoints: expect.arrayContaining([expect.objectContaining({ path: 'plaintext', changedBits: 0 })]),
+        checkpoints: expect.arrayContaining([expect.objectContaining({ path: 'state.value', changedBits: 0 })]),
         executions: {
           baseline: { traceStatus: { truncated: true } },
           changed: { traceStatus: { truncated: false } },
@@ -1483,12 +1465,12 @@ describe('CryptoGraph Worker contract (#28)', () => {
       requestId: 'incompatible-comparison',
       kind: 'compare',
       payload: {
-        left: { graph: { ...teachingSpnGraph, traceLevel: 'detail' } },
+        left: { graph: teachingSpnGraph },
         right: {
           graph: {
+            schema: 2,
             nodes: [source('input', bits(16, Uint8Array.of(0, 1)))],
             outputs: [{ node: 'input', port: 'value' }],
-            traceLevel: 'detail',
           },
         },
       },
@@ -1520,7 +1502,34 @@ describe('CryptoGraph Worker contract (#28)', () => {
     expect(unexpandedRepeat).toMatchObject({ kind: 'diagnostic', diagnostics: [{ code: 'execution.node-limit' }] })
   })
 
-  it('shares request caps and compares equivalent relative subgraph paths', () => {
+  it('shares request caps across equivalent compared executions', () => {
+    const sharedNodes = executeWorkerRequest({
+      requestId: 'shared-nodes',
+      kind: 'compare',
+      payload: {
+        left: { graph: teachingSpnGraph },
+        right: { graph: teachingSpnGraph },
+        limits: { expandedNodes: 9 },
+      },
+    })
+    expect(sharedNodes).toMatchObject({ kind: 'diagnostic', diagnostics: [{ code: 'execution.node-limit' }] })
+  })
+
+  it('compares equivalent reordered v2 graphs and keeps declared repeat identities distinct', () => {
+    const reordered: AuthoredGraph = {
+      ...teachingSpnGraph,
+      nodes: [...teachingSpnGraph.nodes].reverse(),
+    }
+    const equivalent = executeWorkerRequest({
+      requestId: 'equivalent-reordered',
+      kind: 'compare',
+      payload: {
+        left: { graph: teachingSpnGraph },
+        right: { graph: reordered },
+      },
+    })
+    expect(equivalent.kind).toBe('comparison')
+
     const renamed: AuthoredGraph = {
       ...teachingSpnGraph,
       nodes: [
@@ -1528,76 +1537,21 @@ describe('CryptoGraph Worker contract (#28)', () => {
         { ...teachingSpnGraph.nodes[1], id: 'cipher' },
       ],
       outputs: [{ node: 'cipher', port: 'permute' }],
-      traceLevel: 'detail',
     }
-    const equivalent = executeWorkerRequest({
-      requestId: 'relative-paths',
+    const distinct = executeWorkerRequest({
+      requestId: 'renamed-repeat',
       kind: 'compare',
       payload: {
-        left: { graph: { ...teachingSpnGraph, traceLevel: 'detail' } },
+        left: { graph: teachingSpnGraph },
         right: { graph: renamed },
       },
     })
-    expect(equivalent.kind).toBe('comparison')
-
-    const sharedNodes = executeWorkerRequest({
-      requestId: 'shared-nodes',
-      kind: 'compare',
-      payload: {
-        left: { graph: { ...teachingSpnGraph, traceLevel: 'detail' } },
-        right: { graph: { ...teachingSpnGraph, traceLevel: 'detail' } },
-        limits: { expandedNodes: 9 },
-      },
-    })
-    expect(sharedNodes).toMatchObject({ kind: 'diagnostic', diagnostics: [{ code: 'execution.node-limit' }] })
-
-    const incompatibleSummary = executeWorkerRequest({
-      requestId: 'incompatible-summary',
-      kind: 'compare',
-      payload: {
-        left: { graph: { ...teachingSpnGraph, traceLevel: 'summary' } },
-        right: {
-          graph: {
-            nodes: [source('input', bits(16, Uint8Array.of(0, 1)))],
-            outputs: [{ node: 'input', port: 'value' }],
-            traceLevel: 'summary',
-          },
-        },
-      },
-    })
-    expect(incompatibleSummary).toMatchObject({ kind: 'diagnostic', diagnostics: [{ code: 'comparison.incompatible-structure' }] })
-  })
-
-  it('compares equivalent reordered graphs and repeat IDs containing slashes', () => {
-    const reordered: AuthoredGraph = {
-      ...teachingSpnGraph,
-      nodes: [...teachingSpnGraph.nodes].reverse(),
-      traceLevel: 'detail',
-    }
-    const slashNamed: AuthoredGraph = {
-      ...teachingSpnGraph,
-      nodes: [
-        teachingSpnGraph.nodes[0],
-        { ...teachingSpnGraph.nodes[1], id: 'cipher/round' },
-      ],
-      outputs: [{ node: 'cipher/round', port: 'permute' }],
-      traceLevel: 'detail',
-    }
-    for (const right of [reordered, slashNamed]) {
-      const comparison = executeWorkerRequest({
-        requestId: `equivalent-${right.nodes[0].id}`,
-        kind: 'compare',
-        payload: {
-          left: { graph: { ...teachingSpnGraph, traceLevel: 'detail' } },
-          right: { graph: right },
-        },
-      })
-      expect(comparison.kind).toBe('comparison')
-    }
+    expect(distinct).toMatchObject({ kind: 'diagnostic', diagnostics: [{ code: 'comparison.incompatible-structure' }] })
   })
 
   it('aligns repeat nodes independently of declaration order', () => {
     const repeated: AuthoredGraph = {
+      schema: 2,
       nodes: [
         source('state-a', bits(16, Uint8Array.of(0x12, 0x34))),
         source('state-b', bits(16, Uint8Array.of(0x56, 0x78))),
@@ -1606,7 +1560,6 @@ describe('CryptoGraph Worker contract (#28)', () => {
       ],
       outputs: [{ node: 'left', port: 'permute' }, { node: 'right', port: 'permute' }],
       subgraphs: teachingSpnGraph.subgraphs,
-      traceLevel: 'detail',
     }
     const reordered = { ...repeated, nodes: [repeated.nodes[1], repeated.nodes[3], repeated.nodes[0], repeated.nodes[2]] }
     const renamedUpstreams: AuthoredGraph = {
@@ -1618,17 +1571,20 @@ describe('CryptoGraph Worker contract (#28)', () => {
         { ...repeated.nodes[3], inputs: { permute: { node: 'a-source', port: 'value' } } },
       ],
     }
-    for (const right of [reordered, renamedUpstreams]) {
-      const comparison = executeWorkerRequest({
-        requestId: `repeat-alignment-${right.nodes[0].id}`,
-        kind: 'compare',
-        payload: { left: { graph: repeated }, right: { graph: right } },
-      })
-      expect(comparison.kind).toBe('comparison')
-      if (comparison.kind === 'comparison') expect(comparison.comparison.checkpoints.every((checkpoint) =>
-        !checkpoint.complete || checkpoint.changedBits === 0,
-      )).toBe(true)
-    }
+    const reorderedComparison = executeWorkerRequest({
+      requestId: `repeat-alignment-${reordered.nodes[0].id}`,
+      kind: 'compare',
+      payload: { left: { graph: repeated }, right: { graph: reordered } },
+    })
+    expect(reorderedComparison.kind).toBe('comparison')
+    if (reorderedComparison.kind === 'comparison') expect(reorderedComparison.comparison.checkpoints.every((checkpoint) =>
+      !checkpoint.complete || checkpoint.changedBits === 0,
+    )).toBe(true)
+    expect(executeWorkerRequest({
+      requestId: `repeat-alignment-${renamedUpstreams.nodes[0].id}`,
+      kind: 'compare',
+      payload: { left: { graph: repeated }, right: { graph: renamedUpstreams } },
+    })).toMatchObject({ kind: 'diagnostic', diagnostics: [{ code: 'comparison.incompatible-structure' }] })
 
     const ambiguous: AuthoredGraph = {
       ...repeated,
@@ -1644,7 +1600,10 @@ describe('CryptoGraph Worker contract (#28)', () => {
       kind: 'compare',
       payload: { left: { graph: ambiguous }, right: { graph: ambiguous } },
     })
-    expect(ambiguousComparison).toMatchObject({ kind: 'diagnostic', diagnostics: [{ code: 'comparison.incompatible-structure' }] })
+    expect(ambiguousComparison.kind).toBe('comparison')
+    if (ambiguousComparison.kind === 'comparison') {
+      expect(ambiguousComparison.comparison.checkpoints.every((checkpoint) => !checkpoint.complete || checkpoint.changedBits === 0)).toBe(true)
+    }
   })
 })
 
@@ -1724,21 +1683,21 @@ describe('AES key expansion (#83)', () => {
     expect(execution.ok).toBe(true)
     if (!execution.ok) return
     const trace = execution.value.trace as readonly TraceEvent[]
-    expect(trace.filter((event) => event.path === 'word-0')).toEqual([
-      { path: 'word-0', level: 'detail', round: 0, stage: 'input', word: 0, value: bits(32, hexToBytes('2b7e1516')) },
+    const valueHex = (event: TraceEvent): string | undefined => 'value' in event && event.value ? hex(event.value as ReturnType<typeof bits>) : undefined
+    expect(trace.filter((event) => event.path === 'word-0.value').map((event) => [event.path, 'primitive' in event ? event.primitive : undefined, valueHex(event)])).toEqual([
+      ['word-0.value', 'aes.key-word@1', '0x2b7e1516'],
     ])
-    expect(trace.filter((event) => event.path === 'word-4' || event.path.startsWith('word-4-')).map((event) => event.word)).toEqual([4, 4, 4, 4, 4])
     // Word 4 begins round 1's schedule step: RotWord, SubWord, Rcon, then two XORs (round-constant mix, then w[0]).
-    expect(trace.filter((event) => event.path === 'word-4' || event.path.startsWith('word-4-')).map((event) => [event.path, event.round, event.stage, 'value' in event && event.value && hex(event.value as ReturnType<typeof bits>)])).toEqual([
-      ['word-4-rot', 1, 'rot-word', '0xcf4f3c09'],
-      ['word-4-sub', 1, 'sub-word', '0x8a84eb01'],
-      ['word-4-rcon', 1, 'rcon', '0x01000000'],
-      ['word-4-temp', 1, 'word-xor', '0x8b84eb01'],
-      ['word-4', 1, 'word-xor', '0xa0fafe17'],
+    expect(trace.filter((event) => event.path === 'word-4.value' || event.path.startsWith('word-4-')).map((event) => [event.path, 'primitive' in event ? event.primitive : undefined, valueHex(event)])).toEqual([
+      ['word-4-rot.value', 'aes.rot-word@1', '0xcf4f3c09'],
+      ['word-4-sub.value', 'aes.sub-word@1', '0x8a84eb01'],
+      ['word-4-rcon.value', 'aes.rcon-word@1', '0x01000000'],
+      ['word-4-temp.value', 'aes.word-xor@1', '0x8b84eb01'],
+      ['word-4.value', 'aes.word-xor@1', '0xa0fafe17'],
     ])
-    expect(trace.filter((event) => event.path.startsWith('round-key-')).slice(0, 2)).toEqual([
-      { path: 'round-key-0', level: 'detail', round: 0, stage: 'round-key', value: bits(128, hexToBytes('2b7e151628aed2a6abf7158809cf4f3c')) },
-      { path: 'round-key-1', level: 'detail', round: 1, stage: 'round-key', value: bits(128, hexToBytes('a0fafe1788542cb123a339392a6c7605')) },
+    expect(trace.filter((event) => event.path.startsWith('round-key-')).slice(0, 2).map((event) => [event.path, 'primitive' in event ? event.primitive : undefined, valueHex(event)])).toEqual([
+      ['round-key-0.value', 'aes.round-key@1', '0x2b7e151628aed2a6abf7158809cf4f3c'],
+      ['round-key-1.value', 'aes.round-key@1', '0xa0fafe1788542cb123a339392a6c7605'],
     ])
   })
 
@@ -1848,110 +1807,24 @@ describe('AES-128 encryption and decryption (#84)', () => {
     expect(hex(decrypted.value.outputs['cipher-0-add-round-key.value'] as ReturnType<typeof bits>)).toBe(`0x${kat.plaintext}`)
   })
 
-  it('exposes encryption checkpoints in FIPS-197 order with stable, round-tagged IDs', () => {
+  it('exposes encryption checkpoints in FIPS-197 order with stable IDs', () => {
     const cipher = compile(aesCipherGraph())
     if (!cipher.ok) throw new Error('unreachable: cipher graph must compile')
     const execution = cipher.value.execute({ ...roundKeyInputs(), 'plaintext.value': bits(128, hexToBytes(kat.plaintext)) })
     if (!execution.ok) throw new Error('unreachable: cipher must execute')
     const trace = execution.value.trace as readonly TraceEvent[]
-    const checkpoints = trace.filter((event) => event.path === 'plaintext' || event.path.startsWith('cipher-') || event.path === 'output')
-    expect(checkpoints.map((event) => [event.path, event.round, event.stage])).toEqual([
-      ['plaintext', undefined, 'input'],
-      ['cipher-0-add-round-key', 0, 'add-round-key'],
-      ['cipher-1-sub-bytes', 1, 'sub-bytes'],
-      ['cipher-1-shift-rows', 1, 'shift-rows'],
-      ['cipher-1-mix-columns', 1, 'mix-columns'],
-      ['cipher-1-add-round-key', 1, 'add-round-key'],
-      ['cipher-2-sub-bytes', 2, 'sub-bytes'],
-      ['cipher-2-shift-rows', 2, 'shift-rows'],
-      ['cipher-2-mix-columns', 2, 'mix-columns'],
-      ['cipher-2-add-round-key', 2, 'add-round-key'],
-      ['cipher-3-sub-bytes', 3, 'sub-bytes'],
-      ['cipher-3-shift-rows', 3, 'shift-rows'],
-      ['cipher-3-mix-columns', 3, 'mix-columns'],
-      ['cipher-3-add-round-key', 3, 'add-round-key'],
-      ['cipher-4-sub-bytes', 4, 'sub-bytes'],
-      ['cipher-4-shift-rows', 4, 'shift-rows'],
-      ['cipher-4-mix-columns', 4, 'mix-columns'],
-      ['cipher-4-add-round-key', 4, 'add-round-key'],
-      ['cipher-5-sub-bytes', 5, 'sub-bytes'],
-      ['cipher-5-shift-rows', 5, 'shift-rows'],
-      ['cipher-5-mix-columns', 5, 'mix-columns'],
-      ['cipher-5-add-round-key', 5, 'add-round-key'],
-      ['cipher-6-sub-bytes', 6, 'sub-bytes'],
-      ['cipher-6-shift-rows', 6, 'shift-rows'],
-      ['cipher-6-mix-columns', 6, 'mix-columns'],
-      ['cipher-6-add-round-key', 6, 'add-round-key'],
-      ['cipher-7-sub-bytes', 7, 'sub-bytes'],
-      ['cipher-7-shift-rows', 7, 'shift-rows'],
-      ['cipher-7-mix-columns', 7, 'mix-columns'],
-      ['cipher-7-add-round-key', 7, 'add-round-key'],
-      ['cipher-8-sub-bytes', 8, 'sub-bytes'],
-      ['cipher-8-shift-rows', 8, 'shift-rows'],
-      ['cipher-8-mix-columns', 8, 'mix-columns'],
-      ['cipher-8-add-round-key', 8, 'add-round-key'],
-      ['cipher-9-sub-bytes', 9, 'sub-bytes'],
-      ['cipher-9-shift-rows', 9, 'shift-rows'],
-      ['cipher-9-mix-columns', 9, 'mix-columns'],
-      ['cipher-9-add-round-key', 9, 'add-round-key'],
-      ['cipher-10-sub-bytes', 10, 'sub-bytes'],
-      ['cipher-10-shift-rows', 10, 'shift-rows'],
-      ['cipher-10-add-round-key', 10, 'add-round-key'],
-      ['output', undefined, 'output'],
-    ])
+    const checkpoints = trace.filter((event) => event.path === 'plaintext.value' || event.path.startsWith('cipher-'))
+    expect(checkpoints.map((event) => [event.path, 'primitive' in event ? event.primitive : undefined])).toEqual(aesEncryptCheckpoints(10))
   })
 
-  it('exposes inverse-cipher checkpoints in FIPS-197 order with stable, round-tagged IDs', () => {
+  it('exposes inverse-cipher checkpoints in FIPS-197 order with stable IDs', () => {
     const inverse = compile(aesInverseCipherGraph())
     if (!inverse.ok) throw new Error('unreachable: inverse cipher graph must compile')
     const execution = inverse.value.execute({ ...roundKeyInputs(), 'ciphertext.value': bits(128, hexToBytes(kat.ciphertext)) })
     if (!execution.ok) throw new Error('unreachable: inverse cipher must execute')
     const trace = execution.value.trace as readonly TraceEvent[]
-    const checkpoints = trace.filter((event) => event.path === 'ciphertext' || event.path.startsWith('cipher-') || event.path === 'output')
-    expect(checkpoints.map((event) => [event.path, event.round, event.stage])).toEqual([
-      ['ciphertext', undefined, 'input'],
-      ['cipher-10-add-round-key', 10, 'add-round-key'],
-      ['cipher-9-inv-shift-rows', 9, 'inv-shift-rows'],
-      ['cipher-9-inv-sub-bytes', 9, 'inv-sub-bytes'],
-      ['cipher-9-add-round-key', 9, 'add-round-key'],
-      ['cipher-9-inv-mix-columns', 9, 'inv-mix-columns'],
-      ['cipher-8-inv-shift-rows', 8, 'inv-shift-rows'],
-      ['cipher-8-inv-sub-bytes', 8, 'inv-sub-bytes'],
-      ['cipher-8-add-round-key', 8, 'add-round-key'],
-      ['cipher-8-inv-mix-columns', 8, 'inv-mix-columns'],
-      ['cipher-7-inv-shift-rows', 7, 'inv-shift-rows'],
-      ['cipher-7-inv-sub-bytes', 7, 'inv-sub-bytes'],
-      ['cipher-7-add-round-key', 7, 'add-round-key'],
-      ['cipher-7-inv-mix-columns', 7, 'inv-mix-columns'],
-      ['cipher-6-inv-shift-rows', 6, 'inv-shift-rows'],
-      ['cipher-6-inv-sub-bytes', 6, 'inv-sub-bytes'],
-      ['cipher-6-add-round-key', 6, 'add-round-key'],
-      ['cipher-6-inv-mix-columns', 6, 'inv-mix-columns'],
-      ['cipher-5-inv-shift-rows', 5, 'inv-shift-rows'],
-      ['cipher-5-inv-sub-bytes', 5, 'inv-sub-bytes'],
-      ['cipher-5-add-round-key', 5, 'add-round-key'],
-      ['cipher-5-inv-mix-columns', 5, 'inv-mix-columns'],
-      ['cipher-4-inv-shift-rows', 4, 'inv-shift-rows'],
-      ['cipher-4-inv-sub-bytes', 4, 'inv-sub-bytes'],
-      ['cipher-4-add-round-key', 4, 'add-round-key'],
-      ['cipher-4-inv-mix-columns', 4, 'inv-mix-columns'],
-      ['cipher-3-inv-shift-rows', 3, 'inv-shift-rows'],
-      ['cipher-3-inv-sub-bytes', 3, 'inv-sub-bytes'],
-      ['cipher-3-add-round-key', 3, 'add-round-key'],
-      ['cipher-3-inv-mix-columns', 3, 'inv-mix-columns'],
-      ['cipher-2-inv-shift-rows', 2, 'inv-shift-rows'],
-      ['cipher-2-inv-sub-bytes', 2, 'inv-sub-bytes'],
-      ['cipher-2-add-round-key', 2, 'add-round-key'],
-      ['cipher-2-inv-mix-columns', 2, 'inv-mix-columns'],
-      ['cipher-1-inv-shift-rows', 1, 'inv-shift-rows'],
-      ['cipher-1-inv-sub-bytes', 1, 'inv-sub-bytes'],
-      ['cipher-1-add-round-key', 1, 'add-round-key'],
-      ['cipher-1-inv-mix-columns', 1, 'inv-mix-columns'],
-      ['cipher-0-inv-shift-rows', 0, 'inv-shift-rows'],
-      ['cipher-0-inv-sub-bytes', 0, 'inv-sub-bytes'],
-      ['cipher-0-add-round-key', 0, 'add-round-key'],
-      ['output', undefined, 'output'],
-    ])
+    const checkpoints = trace.filter((event) => event.path === 'ciphertext.value' || event.path.startsWith('cipher-'))
+    expect(checkpoints.map((event) => [event.path, 'primitive' in event ? event.primitive : undefined])).toEqual(aesDecryptCheckpoints(10))
   })
 
   it('rejects missing input, wrong type or length, and malformed round-key/block values with structured diagnostics', () => {
@@ -2019,36 +1892,6 @@ describe('AES-192/256 encryption and decryption (#85)', () => {
       [`round-key-${round}.value`, execution.value.outputs[`round-key-${round}.value`] as ReturnType<typeof bits>]))
   }
 
-  const encryptCheckpoints = (rounds: number): Array<[string, number | undefined, string]> => {
-    const rows: Array<[string, number | undefined, string]> = [
-      ['plaintext', undefined, 'input'],
-      ['cipher-0-add-round-key', 0, 'add-round-key'],
-    ]
-    for (let round = 1; round <= rounds; round += 1) {
-      rows.push([`cipher-${round}-sub-bytes`, round, 'sub-bytes'])
-      rows.push([`cipher-${round}-shift-rows`, round, 'shift-rows'])
-      if (round < rounds) rows.push([`cipher-${round}-mix-columns`, round, 'mix-columns'])
-      rows.push([`cipher-${round}-add-round-key`, round, 'add-round-key'])
-    }
-    rows.push(['output', undefined, 'output'])
-    return rows
-  }
-
-  const decryptCheckpoints = (rounds: number): Array<[string, number | undefined, string]> => {
-    const rows: Array<[string, number | undefined, string]> = [
-      ['ciphertext', undefined, 'input'],
-      [`cipher-${rounds}-add-round-key`, rounds, 'add-round-key'],
-    ]
-    for (let round = rounds - 1; round >= 0; round -= 1) {
-      rows.push([`cipher-${round}-inv-shift-rows`, round, 'inv-shift-rows'])
-      rows.push([`cipher-${round}-inv-sub-bytes`, round, 'inv-sub-bytes'])
-      rows.push([`cipher-${round}-add-round-key`, round, 'add-round-key'])
-      if (round > 0) rows.push([`cipher-${round}-inv-mix-columns`, round, 'inv-mix-columns'])
-    }
-    rows.push(['output', undefined, 'output'])
-    return rows
-  }
-
   for (const variant of variants) {
     it(`encrypts and decrypts the FIPS-197 AES-${variant.keySize} known-answer vector`, () => {
       const roundKeys = roundKeyInputs(variant.keySize, variant.key)
@@ -2077,16 +1920,16 @@ describe('AES-192/256 encryption and decryption (#85)', () => {
       const encrypted = cipher.value.execute({ ...roundKeys, 'plaintext.value': bits(128, hexToBytes(variant.plaintext)) })
       if (!encrypted.ok) throw new Error('unreachable')
       const encryptTrace = encrypted.value.trace as readonly TraceEvent[]
-      expect(encryptTrace.filter((event) => event.path === 'plaintext' || event.path.startsWith('cipher-') || event.path === 'output')
-        .map((event) => [event.path, event.round, event.stage])).toEqual(encryptCheckpoints(variant.rounds))
+      expect(encryptTrace.filter((event) => event.path === 'plaintext.value' || event.path.startsWith('cipher-'))
+        .map((event) => [event.path, 'primitive' in event ? event.primitive : undefined])).toEqual(aesEncryptCheckpoints(variant.rounds))
 
       const inverse = compile(aesInverseCipherGraph(variant.keySize))
       if (!inverse.ok) throw new Error('unreachable')
       const decrypted = inverse.value.execute({ ...roundKeys, 'ciphertext.value': bits(128, hexToBytes(variant.ciphertext)) })
       if (!decrypted.ok) throw new Error('unreachable')
       const decryptTrace = decrypted.value.trace as readonly TraceEvent[]
-      expect(decryptTrace.filter((event) => event.path === 'ciphertext' || event.path.startsWith('cipher-') || event.path === 'output')
-        .map((event) => [event.path, event.round, event.stage])).toEqual(decryptCheckpoints(variant.rounds))
+      expect(decryptTrace.filter((event) => event.path === 'ciphertext.value' || event.path.startsWith('cipher-'))
+        .map((event) => [event.path, 'primitive' in event ? event.primitive : undefined])).toEqual(aesDecryptCheckpoints(variant.rounds))
     })
   }
 
@@ -2124,12 +1967,12 @@ describe('AES-192/256 encryption and decryption (#85)', () => {
       if (plaintextCompare.kind !== 'comparison') return
       expect(plaintextCompare.comparison.truncated).toBe(false)
       expect(plaintextCompare.comparison.checkpoints.every((checkpoint) => checkpoint.complete)).toBe(true)
-      const plaintextCheckpoint = plaintextCompare.comparison.checkpoints.find((checkpoint) => checkpoint.path === 'plaintext')
+      const plaintextCheckpoint = plaintextCompare.comparison.checkpoints.find((checkpoint) => checkpoint.path === 'plaintext.value')
       expect(plaintextCheckpoint).toMatchObject({ complete: true, changedBits: 1 })
       if (!plaintextCheckpoint?.complete) return
       expect(hex(plaintextCheckpoint.mask)).toBe('0x80000000000000000000000000000000')
       const final = plaintextCompare.comparison.checkpoints.find((checkpoint) =>
-        checkpoint.path === `cipher-${rounds}-add-round-key`)
+        checkpoint.path === `cipher-${rounds}-add-round-key.value`)
       expect(final).toMatchObject({ complete: true })
       if (!final?.complete) return
       expect(final.changedBits).toBeGreaterThan(1)
@@ -2152,7 +1995,7 @@ describe('AES-192/256 encryption and decryption (#85)', () => {
       })
       expect(keyCompare.kind).toBe('comparison')
       if (keyCompare.kind !== 'comparison') return
-      const keyCheckpoint = keyCompare.comparison.checkpoints.find((checkpoint) => checkpoint.path === 'round-key-0')
+      const keyCheckpoint = keyCompare.comparison.checkpoints.find((checkpoint) => checkpoint.path === 'round-key-0.value')
       expect(keyCheckpoint).toMatchObject({ complete: true, changedBits: 1 })
       if (!keyCheckpoint?.complete) return
       expect(hex(keyCheckpoint.mask)).toBe('0x80000000000000000000000000000000')
@@ -2170,12 +2013,12 @@ describe('AES-192/256 encryption and decryption (#85)', () => {
       })
       expect(decryptCompare.kind).toBe('comparison')
       if (decryptCompare.kind !== 'comparison') return
-      const ciphertextCheckpoint = decryptCompare.comparison.checkpoints.find((checkpoint) => checkpoint.path === 'ciphertext')
+      const ciphertextCheckpoint = decryptCompare.comparison.checkpoints.find((checkpoint) => checkpoint.path === 'ciphertext.value')
       expect(ciphertextCheckpoint).toMatchObject({ complete: true, changedBits: 1 })
       if (!ciphertextCheckpoint?.complete) return
       expect(hex(ciphertextCheckpoint.left)).toBe(hex(ciphertext))
       expect(hex(ciphertextCheckpoint.left)).not.toBe(hex(bits(128, plaintext)))
-      const recovered = decryptCompare.comparison.checkpoints.find((checkpoint) => checkpoint.path === 'cipher-0-add-round-key')
+      const recovered = decryptCompare.comparison.checkpoints.find((checkpoint) => checkpoint.path === 'cipher-0-add-round-key.value')
       expect(recovered).toMatchObject({ complete: true })
       if (!recovered?.complete) return
       expect(hex(recovered.left)).toBe(hex(bits(128, plaintext)))
@@ -2356,39 +2199,28 @@ describe('AES-192/256 encryption and decryption (#85)', () => {
     }
   })
 
-  it('allows multiple single-port v2 output operations and preserves v1 output exports', () => {
+  it('allows multiple single-port v2 output operations', () => {
     const sourceNode = { id: 'source', operation: 'core.source@1', parameters: { type: { family: 'bits' as const, size: 8 } } }
     const output = (id: string) => ({ id, operation: 'core.output@1', inputs: { value: { node: 'source', port: 'value' } } })
-    const graph = (schema?: 2): AuthoredGraph => ({
-      ...(schema ? { schema } : {}),
+    const graph: AuthoredGraph = {
+      schema: 2,
       nodes: [sourceNode, output('first'), output('second')],
       outputs: [{ node: 'first', port: 'value' }, { node: 'second', port: 'value' }],
-    })
-
-    for (const candidate of [graph(2), graph()]) {
-      const response = executeWorkerRequest({
-        requestId: candidate.schema === 2 ? 'v2-multiple-exports' : 'v1-multiple-exports',
-        kind: 'execute',
-        payload: { graph: candidate, inputs: { 'source.value': bits(8, Uint8Array.of(0xa5)) } },
-      })
-      expect(response).toMatchObject({ kind: 'snapshot' })
-      if (response.kind !== 'snapshot') continue
-      expect(Object.fromEntries(Object.entries(response.snapshot.outputs).map(([name, value]) => [name, hex(value as ReturnType<typeof bits>)])))
-        .toEqual({ 'first.value': '0xa5', 'second.value': '0xa5' })
-      if (candidate.schema === 2) {
-        expect(response.snapshot.trace.map((event) => 'primitive' in event ? [event.path, event.primitive, hex(event.value as ReturnType<typeof bits>)] : event))
-          .toEqual([['source.value', 'core.source@1', '0xa5'], ['first.value', 'core.output@1', '0xa5'], ['second.value', 'core.output@1', '0xa5']])
-      } else {
-        expect(response.snapshot.trace).toEqual([
-          { path: 'source.value', stage: 'output', summary: 'source.value' },
-          { path: 'first.value', stage: 'output', summary: 'first.value' },
-          { path: 'second.value', stage: 'output', summary: 'second.value' },
-        ])
-      }
     }
+    const response = executeWorkerRequest({
+      requestId: 'v2-multiple-exports',
+      kind: 'execute',
+      payload: { graph, inputs: { 'source.value': bits(8, Uint8Array.of(0xa5)) } },
+    })
+    expect(response).toMatchObject({ kind: 'snapshot' })
+    if (response.kind !== 'snapshot') return
+    expect(Object.fromEntries(Object.entries(response.snapshot.outputs).map(([name, value]) => [name, hex(value as ReturnType<typeof bits>)])))
+      .toEqual({ 'first.value': '0xa5', 'second.value': '0xa5' })
+    expect(response.snapshot.trace.map((event) => 'primitive' in event ? [event.path, event.primitive, hex(event.value as ReturnType<typeof bits>)] : event))
+      .toEqual([['source.value', 'core.source@1', '0xa5'], ['first.value', 'core.output@1', '0xa5'], ['second.value', 'core.output@1', '0xa5']])
   })
 
-  it('rejects a multi-port v2 operation while preserving v1 compilation', () => {
+  it('rejects a multi-port v2 operation', () => {
     const manifest = operationManifests.find((candidate) => candidate.identity === 'core.output@1')
     if (!manifest || !manifest.outputs[0]) throw new Error('The core output manifest is required for this regression.')
     const originalOutputs = manifest.outputs
@@ -2406,10 +2238,6 @@ describe('AES-192/256 encryption and decryption (#85)', () => {
         ok: false,
         diagnostics: expect.arrayContaining([expect.objectContaining({ code: 'graph.single-output-required', path: 'result.operation' })]),
       })
-
-      const v1Graph = { ...graph }
-      delete v1Graph.schema
-      expect(compile(v1Graph)).toMatchObject({ ok: true })
     } finally {
       manifest.outputs = originalOutputs
     }
@@ -2435,7 +2263,7 @@ describe('AES-192/256 encryption and decryption (#85)', () => {
       comparison: {
         truncated: true,
         checkpoints: expect.arrayContaining([
-          expect.objectContaining({ path: 'plaintext', complete: true, changedBits: 0 }),
+          expect.objectContaining({ path: 'plaintext.value', complete: true, changedBits: 0 }),
           expect.objectContaining({ complete: false }),
         ]),
       },

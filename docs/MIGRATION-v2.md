@@ -5,7 +5,7 @@ data/key avalanche, classical teaching, standalone schedules and binding-derived
 overlays. The classical examples include the same-Step editors added in
 [#148](https://github.com/CSUWangj/cryptography-learning/issues/148).
 
-V1 compilation notices use this guide's URL, introduced in
+Version-retirement diagnostics use this guide's URL, introduced in
 [#96](https://github.com/CSUWangj/cryptography-learning/issues/96). [ADR 0008](adr/0008-generic-rendering-by-structural-family.md)
 records the architecture; the [v1.3 delivery map](v1.3-delivery-evidence.md) links
 requirements to integration evidence and its limits. The [v1.2 map](v1.2-delivery-evidence.md)
@@ -16,28 +16,26 @@ in [#109](https://github.com/CSUWangj/cryptography-learning/issues/109#issuecomm
 The recorded #109 corrections govern the UI wherever the original draft or prototype
 differs. Passing examples do not replace that decision or prove deployment.
 
-## Version selection and coexistence
+## Version selection
 
 | Authored version | Compiler behavior |
 | --- | --- |
-| `version: 1` | Preserves v1 semantics and adds the warning notice `lesson.schema-v1-deprecated` |
-| `version: 2` or omitted version | Uses v2, with no v1 deprecation notice |
-| Any other version | Fails with `lesson.unsupported-version` |
+| `version: 1` | Rejected early with `lesson.unsupported-version`, a retirement explanation and this guide's URL; no execution, conversion or fallback runs. |
+| `version: 2` or omitted version | Uses v2. |
+| Any other version | Fails with `lesson.unsupported-version`. |
 
-Write the version explicitly. Removing `version: 1` is not a conversion: legacy
-fields such as graph `traceLevel` fail with `lesson.v1-feature-in-v2`. V2-only
-annotations, projections, tables and parameter references in v1 fail with
-`lesson.v2-feature-in-v1`. Do not author internal `schema`, `traceParameters` or
-compiled `rowOrder` fields.
+Write the version explicitly. Removing the version line is not a conversion:
+retired declarations fail in both explicit and implicit v2. Authored graph
+`traceLevel`, `presentation.kind` values `block-cipher` and `key-expansion`, and
+`teaching-spn@1` fail with `lesson.v1-feature-in-v2` and point here. Do not
+author internal `schema`, `traceParameters` or compiled `rowOrder` fields.
 
-Lesson schema v1 remains supported unchanged through public v1.3, including its
-registered operation identities, existing demos, comparison and classical
-presentations. Deprecation is a compilation notice exposed through `compileLesson`
-and validation tooling, not a new student-facing notice panel. The maintainer's
+Lesson schema v1 was supported through public v1.3. The maintainer's
 [November 4, 2026 compatibility decision](https://github.com/CSUWangj/cryptography-learning/issues/129#issuecomment-6640465797)
-sets public v1.4 as the release that retires Lesson schema v1. Retirement
-implementation is separate work; no automatic converter is approved. Lesson
-schema versions and Visualizer descriptor major versions are independent.
+sets public v1.4 as the retirement release. Explicit v1 now fails early; no
+automatic converter is approved. Lesson schema versions and Visualizer descriptor
+major versions are independent: `avalanche@1` and `classical-cipher@1` remain
+current descriptors, while `teaching-spn@1` is retired.
 
 The same decision assigns the new classical presentation to Lesson v2 only.
 Generic comparison, controlled data-change avalanche, standalone original-key
@@ -49,24 +47,25 @@ The supported presentation table below describes the implemented path. The
 historical snapshot; the complete examples below extend that inventory. Private
 Lesson auditing and migration remain maintainer-owned.
 
-## Complete paired example
+## Complete v2 example and retirement fixture
 
-The canonical complete Lessons are checked in alongside this guide:
+The canonical v2 root and the retained rejection input are checked in alongside this guide:
 
 | Root | Lesson | Locales |
 | --- | --- | --- |
-| Legacy v1 | [xor-v1/lesson.yaml](examples/migration/xor-v1/lesson.yaml) | [en-US](examples/migration/xor-v1/locales/en-US.yaml), [zh-CN](examples/migration/xor-v1/locales/zh-CN.yaml) |
+| Retired v1 rejection fixture | [xor-v1/lesson.yaml](examples/migration/xor-v1/lesson.yaml) | [en-US](examples/migration/xor-v1/locales/en-US.yaml), [zh-CN](examples/migration/xor-v1/locales/zh-CN.yaml) |
 | V2 | [xor-v2/lesson.yaml](examples/migration/xor-v2/lesson.yaml) | [en-US](examples/migration/xor-v2/locales/en-US.yaml), [zh-CN](examples/migration/xor-v2/locales/zh-CN.yaml) |
 
-Each directory is a self-contained root usable by the existing CLI. Copy a whole
+Each directory is a self-contained root usable by the existing CLI. Copy the v2
 root to adapt it, keeping the two locale documents with its `lesson.yaml`.
-Both execute `0x1234 XOR 0x00ff` and export `result.value = 0x12cb`.
-The v1 root keeps its legacy `traceLevel: summary` setting.
+It executes `0x1234 XOR 0x00ff` and exports `result.value = 0x12cb`.
+The v1 fixture shows the retired `traceLevel: summary` declaration and is kept
+as a documented rejection input; copy it only to reproduce the retirement error.
 
 ### Minimal v2 graph
 
-Compare the two linked Lessons when migrating. The v2 root preserves the earlier
-minimal source/XOR/output example. It changes the version to 2, removes
+Compare the v2 root with the retired v1 fixture when migrating. The v2 root
+preserves the earlier minimal source/XOR/output example. It changes the version to 2, removes
 `traceLevel`, adds `role`, `round` and `unit` teaching annotations, and requests
 `presentation: {kind: spn-cipher, labels: {core.xor@1: mix-label}}`.
 The locale files define the referenced `mix-label` text in both languages.
@@ -84,14 +83,17 @@ fish -lc 'cd frontend; and nvm use; and npm run validate-lessons -- ../docs/exam
 fish -lc 'cd frontend; and nvm use; and npm run validate-lessons -- ../docs/examples/migration/xor-v2'
 ```
 
-Both JSON reports have `ok: true` and a dry run for `run`; only v1 has the
-notice. The CLI compiles and dry-runs defaults. It does not inspect browser
+The v1 command exits with status 1 and a JSON report whose only diagnostic is
+`lesson.unsupported-version`, explaining the v1 retirement and pointing to this
+guide; it has no dry run. The v2 JSON report has `ok: true` and a dry run for
+`run`. The CLI compiles and dry-runs defaults. It does not inspect browser
 geometry or deployment content.
 
 The ordinary [migrationExample.test.ts](../frontend/src/lesson_runtime/migrationExample.test.ts)
-reads these real roots and the projected example below. It checks both versions,
-the v1 notice, literal outputs, v2 trace and labels, and the five-bit cross-Step
-value. It also validates the documented Caesar editor Step against its demo.
+reads these real roots and the projected example below. It checks the v1
+rejection guidance, literal v2 outputs, trace and labels, omitted-version
+equivalence and the five-bit cross-Step value. It also validates the documented
+Caesar editor Step against its demo.
 Its TypeScript source is covered by normal frontend typecheck. Run from the
 repository root:
 
@@ -233,8 +235,9 @@ label and its ID.
 | Key-change cipher overlay | A cipher avalanche comparison declares `keyChange` naming an earlier original-key avalanche Step. Bind each key source to that Step's exported schedule output and request `presentation.overlay: true`. |
 | Dedicated classical teaching | `visualizer.id: classical-cipher@1` with typed `plaintext`, `ciphertext`, `policy` and `trace` bindings. V2 Caesar uses reels; Vigenere, affine and substitution use direct mappings. Columnar transposition uses its existing descriptor-free grid. |
 
-Legacy `block-cipher`, `key-expansion` presentations and `teaching-spn@1` are v1
-declarations, not v2 aliases. Standalone schedule comparison reuses the existing
+Retired `block-cipher` and `key-expansion` presentations and `teaching-spn@1`
+fail in explicit and implicit v2 with `lesson.v1-feature-in-v2` and this guide's
+URL; they are not v2 aliases. Standalone schedule comparison reuses the existing
 structural renderer and comparison contract; no new descriptor is required.
 
 ## Public v2 authoring examples
@@ -364,7 +367,7 @@ The shared view starts at the differing retained source bit at size 1. Display
 selection inspects lineage without changing inputs or executing cryptography;
 locale and resize preserve inspection, while a replacement execution starts a
 new selection. Full-width measurements and explicit trace gaps are independent
-of display grouping. Lesson v1 comparison semantics remain unchanged.
+of display grouping. Lesson v1 comparison semantics are retired with v1.
 
 A standalone original-key experiment uses the same declaration on its schedule
 graph. For a graph whose original-key source is `key`, with equal-width Lesson
@@ -541,9 +544,9 @@ per-key mode. The source implements each visible Close action as a close.
 
 ## Manual author checklist
 
-1. Audit the authored root and all locale documents. Keep `version: 1` for
-   content not yet manually converted. V2 supports the comparison and classical
-   declarations above; changing only the version is still not a conversion.
+1. Audit the authored root and all locale documents. `version: 1` is rejected;
+   v2 supports the comparison and classical declarations above. Changing only
+   the version is still not a conversion.
 2. Copy the Lesson before editing; declare `version: 2` explicitly. Preserve IDs
    and public destinations unless a separate content change authorizes a move.
 3. Convert operations and ports deliberately, with explicit tables and ranges.
@@ -557,7 +560,7 @@ per-key mode. The source implements each visible Close action as a close.
 7. Supply en-US/zh-CN titles, prose and every label override. Stable identifiers
    remain unchanged. Correct diagnostics rather than suppressing validation.
 8. Validate defaults with `npm run validate-lessons -- <root>` under the pinned
-   toolchain. Check known literal outputs/trace values and notice/version behavior.
+   toolchain. Check known literal outputs/trace values and retirement/version behavior.
 9. Inspect the real Lesson in both languages, desktop/narrow layouts and supported
    themes. Check independent schedule access, groups, overlay ordering, preservation
    and resets. Compile/dry-run success alone does not prove these interactions.

@@ -4,7 +4,6 @@ import {
   bytes,
   compile,
   maxWorkerLimits,
-  operationManifests,
   words,
   type AuthoredGraph,
   type AuthoredNode,
@@ -34,7 +33,7 @@ export type LessonNotice = {
 export type VisualizerDescriptor = {
   readonly id: string
   readonly inputSlots: Readonly<Record<string, PortType>>
-  readonly traceLevels: readonly ('summary' | 'round' | 'detail')[]
+  readonly traceLevels: readonly ('detail')[]
   readonly tracePaths: readonly string[]
   readonly options?: Readonly<Record<string, 'string' | 'number' | 'boolean'>>
   readonly major?: number
@@ -83,30 +82,16 @@ export type LessonComparison = {
 }
 
 /** Explicit presentation metadata for descriptor-free algorithm traces (ADR 0006 / #85). */
-export type LessonPresentation =
-  | {
-    readonly kind: 'block-cipher'
-    readonly algorithm: 'AES'
-    readonly variant: 128 | 192 | 256
-    readonly direction: 'encrypt' | 'decrypt'
-    readonly labels?: Readonly<Record<string, string>>
-  }
-  | {
-    readonly kind: 'key-expansion'
-    readonly algorithm: 'AES'
-    readonly variant: 128 | 192 | 256
-    readonly labels?: Readonly<Record<string, string>>
-  }
-  | {
-    readonly kind: 'spn-cipher'
-    readonly mode?: 'key-expansion'
-    readonly algorithm?: string
-    readonly variant?: number
-    readonly direction?: 'encrypt' | 'decrypt'
-    readonly labels?: Readonly<Record<string, string>>
-    /** Compiled teaching order; not an authorable field or Worker payload. */
-    readonly rowOrder?: readonly string[]
-  }
+export type LessonPresentation = {
+  readonly kind: 'spn-cipher'
+  readonly mode?: 'key-expansion'
+  readonly algorithm?: string
+  readonly variant?: number
+  readonly direction?: 'encrypt' | 'decrypt'
+  readonly labels?: Readonly<Record<string, string>>
+  /** Compiled teaching order; not an authorable field or Worker payload. */
+  readonly rowOrder?: readonly string[]
+}
 
 export type CompiledStep = {
   readonly id: string
@@ -395,7 +380,6 @@ const validateReference = (
   path: string,
   spans: ReadonlyMap<string, SourceOrigin>,
   diagnostics: Diagnostic[],
-  isV2: boolean,
   allowProjection: boolean,
 ): void => {
   const reference = requireMap(value, path, spans, diagnostics)
@@ -403,9 +387,6 @@ const validateReference = (
   checkFields(reference, allowProjection ? ['node', 'port', 'bits'] : ['node', 'port'], path, spans, diagnostics)
   if (typeof reference.node !== 'string' || typeof reference.port !== 'string') {
     diagnostics.push(diagnostic('lesson.invalid-input', 'Graph reference requires node and port IDs.', path, spans.get(path)))
-  }
-  if (allowProjection && !isV2 && reference.bits !== undefined) {
-    diagnostics.push(diagnostic('lesson.v2-feature-in-v1', 'Input projections require version: 2.', `${path}.bits`, spans.get(`${path}.bits`)))
   }
   if (allowProjection && reference.bits !== undefined && (!Array.isArray(reference.bits) || reference.bits.length !== 2)) {
     diagnostics.push(diagnostic('graph.projection-invalid-format', 'Projection needs exactly two values.', `${path}.bits`, spans.get(`${path}.bits`)))
@@ -417,21 +398,17 @@ const validateGraphNode = (
   path: string,
   spans: ReadonlyMap<string, SourceOrigin>,
   diagnostics: Diagnostic[],
-  isV2: boolean,
 ): Record<string, unknown> | undefined => {
   const node = requireMap(raw, path, spans, diagnostics)
   if (!node) return undefined
   checkFields(node, ['id', 'operation', 'repeat', 'inputs', 'parameters', 'role', 'round', 'iteration', 'unit'], path, spans, diagnostics)
-  for (const key of ['role', 'round', 'iteration', 'unit']) if (!isV2 && key in node) diagnostics.push(diagnostic('lesson.v2-feature-in-v1', 'V2 node annotations require version: 2.', `${path}.${key}`, spans.get(`${path}.${key}`)))
-  if (isV2) {
-    if (node.role !== undefined && node.role !== 'state' && node.role !== 'round-key') diagnostics.push(diagnostic('lesson.invalid-input', 'Node role must be state or round-key.', `${path}.role`, spans.get(`${path}.role`)))
-    for (const key of ['round', 'iteration']) if (node[key] !== undefined && (!Number.isSafeInteger(node[key]) || (node[key] as number) < 0)) diagnostics.push(diagnostic('lesson.invalid-input', 'Node round and iteration must be non-negative integers.', `${path}.${key}`, spans.get(`${path}.${key}`)))
-    if (node.unit !== undefined && (!Number.isSafeInteger(node.unit) || (node.unit as number) <= 0)) diagnostics.push(diagnostic('lesson.invalid-input', 'Node unit must be a positive integer.', `${path}.unit`, spans.get(`${path}.unit`)))
-  }
+  if (node.role !== undefined && node.role !== 'state' && node.role !== 'round-key') diagnostics.push(diagnostic('lesson.invalid-input', 'Node role must be state or round-key.', `${path}.role`, spans.get(`${path}.role`)))
+  for (const key of ['round', 'iteration']) if (node[key] !== undefined && (!Number.isSafeInteger(node[key]) || (node[key] as number) < 0)) diagnostics.push(diagnostic('lesson.invalid-input', 'Node round and iteration must be non-negative integers.', `${path}.${key}`, spans.get(`${path}.${key}`)))
+  if (node.unit !== undefined && (!Number.isSafeInteger(node.unit) || (node.unit as number) <= 0)) diagnostics.push(diagnostic('lesson.invalid-input', 'Node unit must be a positive integer.', `${path}.unit`, spans.get(`${path}.unit`)))
   if (typeof node.id !== 'string' || !identifier.test(node.id)) diagnostics.push(diagnostic('lesson.invalid-input', 'Node ID is invalid.', `${path}.id`, spans.get(`${path}.id`)))
   if (node.inputs !== undefined) {
     const inputs = requireMap(node.inputs, `${path}.inputs`, spans, diagnostics)
-    for (const [name, reference] of Object.entries(inputs ?? {})) validateReference(reference, `${path}.inputs.${name}`, spans, diagnostics, isV2, true)
+    for (const [name, reference] of Object.entries(inputs ?? {})) validateReference(reference, `${path}.inputs.${name}`, spans, diagnostics, true)
   }
   if (node.repeat !== undefined) {
     const repeat = requireMap(node.repeat, `${path}.repeat`, spans, diagnostics)
@@ -460,14 +437,6 @@ const validateGraphNode = (
         || node.operation === 'aes.word-xor@1' || node.operation === 'aes.round-key@1' ? []
                           : undefined
     if (parameters && allowed) checkFields(parameters, allowed, `${path}.parameters`, spans, diagnostics)
-    if (parameters && !isV2) {
-      for (const [name, value] of Object.entries(parameters)) {
-        const reference = fields(value)
-        if (reference && Object.keys(reference).length === 1 && typeof reference.constant === 'string') {
-          diagnostics.push(diagnostic('lesson.v2-feature-in-v1', 'Parameter constant references require version: 2.', `${path}.parameters.${name}`, spans.get(`${path}.parameters.${name}`)))
-        }
-      }
-    }
   }
   return node
 }
@@ -477,7 +446,6 @@ type GraphInfo = {
   readonly sourceTypes: Readonly<Record<string, PortType>>
   readonly outputTypes: Readonly<Record<string, PortType>>
   readonly traceBitWidths: readonly number[]
-  readonly traceLevel?: 'summary' | 'round' | 'detail'
 }
 
 type TableConstant = { readonly entryBits: number, readonly value: readonly number[] }
@@ -543,13 +511,15 @@ const compileGraph = (
   path: string,
   spans: ReadonlyMap<string, SourceOrigin>,
   diagnostics: Diagnostic[],
-  isV2: boolean,
   tables: Readonly<Record<string, TableConstant>>,
   constants: Readonly<Record<string, CryptoValue>>,
 ): GraphInfo | undefined => {
   const graph = requireMap(raw, path, spans, diagnostics)
   if (!graph) return undefined
   checkFields(graph, ['nodes', 'outputs', 'alphabetMappings', 'subgraphs', 'traceLevel'], path, spans, diagnostics)
+  if (graph.traceLevel !== undefined) {
+    diagnostics.push(diagnostic('lesson.v1-feature-in-v2', 'Graph traceLevel was retired with Lesson schema v1; see docs/MIGRATION-v2.md.', `${path}.traceLevel`, spans.get(`${path}.traceLevel`)))
+  }
   if (!Array.isArray(graph.nodes) || !Array.isArray(graph.outputs)) {
     diagnostics.push(diagnostic('lesson.invalid-input', 'Graph requires nodes and outputs sequences.', path, spans.get(path)))
     return undefined
@@ -563,7 +533,7 @@ const compileGraph = (
   })
   for (const [index, rawNode] of graph.nodes.entries()) {
     const nodePath = `${path}.nodes.${index}`
-    const node = validateGraphNode(rawNode, nodePath, spans, diagnostics, isV2)
+    const node = validateGraphNode(rawNode, nodePath, spans, diagnostics)
     if (!node) continue
     if (typeof node.id !== 'string' || !identifier.test(node.id)) continue
     if (node.operation === 'core.source@1') {
@@ -573,7 +543,7 @@ const compileGraph = (
     }
     ;(node as { origin?: SourceOrigin }).origin = spans.get(nodePath)
   }
-  for (const [index, rawOutput] of graph.outputs.entries()) validateReference(rawOutput, `${path}.outputs.${index}`, spans, diagnostics, isV2, false)
+  for (const [index, rawOutput] of graph.outputs.entries()) validateReference(rawOutput, `${path}.outputs.${index}`, spans, diagnostics, false)
   if (graph.alphabetMappings !== undefined) {
     let invalidMapping = false
     if (!Array.isArray(graph.alphabetMappings)) {
@@ -613,22 +583,23 @@ const compileGraph = (
         }
       }
       if (!Array.isArray(subgraph.nodes)) diagnostics.push(diagnostic('lesson.invalid-input', 'Subgraph nodes must be a sequence.', `${subgraphPath}.nodes`, spans.get(`${subgraphPath}.nodes`)))
-      else for (const [index, rawNode] of subgraph.nodes.entries()) validateGraphNode(rawNode, `${subgraphPath}.nodes.${index}`, spans, diagnostics, isV2)
+      else for (const [index, rawNode] of subgraph.nodes.entries()) validateGraphNode(rawNode, `${subgraphPath}.nodes.${index}`, spans, diagnostics)
     }
   }
   const resolveNodes = (nodes: unknown[], nodePath: string) => decodeSourceValues(nodes, nodePath, spans, diagnostics).map((rawNode, index) => {
     const node = fields(rawNode)
     if (!node?.parameters) return rawNode
     const parameters = fields(node.parameters) ?? {}
-    if (!isV2) return { ...node, parameters }
     return {
       ...node,
       traceParameters: Object.fromEntries(Object.entries(parameters).map(([name, value]) => [name, parameterReferences(value, tables, constants, `${nodePath}.nodes.${index}.parameters.${name}`, spans, diagnostics, true)])),
       parameters: Object.fromEntries(Object.entries(parameters).map(([name, value]) => [name, parameterReferences(value, tables, constants, `${nodePath}.nodes.${index}.parameters.${name}`, spans, diagnostics)])),
     }
   })
+  const authoredGraph = { ...graph }
+  delete authoredGraph.traceLevel
   const decodedGraph = {
-    ...graph,
+    ...authoredGraph,
     nodes: resolveNodes(graph.nodes, path),
     subgraphs: Object.fromEntries(Object.entries(fields(graph.subgraphs) ?? {}).map(([name, rawSubgraph]) => {
       const subgraph = fields(rawSubgraph)
@@ -637,7 +608,7 @@ const compileGraph = (
         : rawSubgraph]
     })),
   }
-  const result = compile({ ...decodedGraph, ...(isV2 ? { schema: 2 as const } : {}) } as unknown as AuthoredGraph)
+  const result = compile({ ...decodedGraph, schema: 2 as const } as unknown as AuthoredGraph)
   if (!result.ok) {
     const nodeIndexes = new Map(graph.nodes.map((node, index) => [fields(node)?.id, index]))
     diagnostics.push(...result.diagnostics.map((item) => {
@@ -650,46 +621,10 @@ const compileGraph = (
     }))
     return undefined
   }
-  const nodes = new Map(graph.nodes.flatMap((node) => {
-    const entry = fields(node)
-    return entry && typeof entry.id === 'string' ? [[entry.id, entry] as const] : []
-  }))
-  const portType = (nodeId: string, port: string, visited = new Set<string>()): PortType | undefined => {
-    const resolved = result.value.outputTypes?.[`${nodeId}.${port}`]
-    if (resolved) return resolved
-    const key = `${nodeId}.${port}`
-    if (visited.has(key)) return undefined
-    const node = nodes.get(nodeId)
-    if (!node) return undefined
-    const next = new Set(visited).add(key)
-    if (node.operation === 'core.source@1') return sourceTypes[nodeId]
-    if (node.repeat) {
-      const repeat = fields(node.repeat)
-      const subgraph = typeof repeat?.subgraph === 'string' ? fields(fields(graph.subgraphs)?.[repeat.subgraph]) : undefined
-      const output = (subgraph?.outputs as unknown[] | undefined)?.map(fields).find((candidate) => candidate?.name === port)
-      return output ? typeAt(output.type, `${path}.subgraphs.${repeat?.subgraph}.outputs`, spans, diagnostics) : undefined
-    }
-    const inputs = fields(node.inputs)
-    const forwarded = (name: string): PortType | undefined => {
-      const reference = fields(inputs?.[name])
-      return reference && typeof reference.node === 'string' && typeof reference.port === 'string'
-        ? portType(reference.node, reference.port, next)
-        : undefined
-    }
-    if (node.operation === 'core.xor@1' || node.operation === 'core.output@1') return forwarded(node.operation === 'core.xor@1' ? 'left' : 'value')
-    if (node.operation === 'classical.caesar@1' || node.operation === 'classical.affine@1'
-      || node.operation === 'classical.substitution@1' || node.operation === 'classical.vigenere@1'
-      || node.operation === 'classical.transposition@1') return forwarded('text')
-    const declared = operationManifests.find((manifest) => manifest.identity === node.operation)?.outputs.find((output) => output.name === port)?.type
-    if (!declared || ['alphabet-symbol', 'alphabet-text', 'text', 'integer', 'alphabet-policy', 'alphabet-direction'].includes(declared.family)
-      || typeof (declared as { size?: unknown }).size !== 'string') return declared
-    return forwarded(Object.keys(inputs ?? {})[0])
-  }
   const outputTypes = Object.fromEntries(authoredOutputs.flatMap((reference, index) => {
     const resolvedOutput = result.value.graph.outputs[index]
-    const typeReference = isV2 && resolvedOutput ? resolvedOutput : reference
-    const type = typeReference && typeof typeReference.node === 'string' && typeof typeReference.port === 'string'
-      ? portType(typeReference.node, typeReference.port)
+    const type = resolvedOutput && typeof resolvedOutput.node === 'string' && typeof resolvedOutput.port === 'string'
+      ? result.value.outputTypes[`${resolvedOutput.node}.${resolvedOutput.port}`]
       : undefined
     return reference && typeof reference.node === 'string' && typeof reference.port === 'string' && type
       ? [[`${reference.node}.${reference.port}`, type]]
@@ -697,12 +632,12 @@ const compileGraph = (
   }))
   const outputAliases = Object.fromEntries(authoredOutputs.flatMap((reference, index) => {
     const resolvedOutput = result.value.graph.outputs[index]
-    return isV2 && reference && resolvedOutput && typeof reference.node === 'string' && typeof reference.port === 'string'
+    return reference && resolvedOutput && typeof reference.node === 'string' && typeof reference.port === 'string'
       ? [[`${reference.node}.${reference.port}`, `${resolvedOutput.node}.${resolvedOutput.port}`]]
       : []
   }))
   return {
-    graph: { ...result.value, ...(isV2 ? { outputAliases } : {}) },
+    graph: { ...result.value, outputAliases },
     sourceTypes,
     outputTypes,
     traceBitWidths: [
@@ -715,7 +650,6 @@ const compileGraph = (
         ? [(type as { size: number }).size]
         : []),
     ],
-    traceLevel: isV2 ? 'detail' : graph.traceLevel as GraphInfo['traceLevel'],
   }
 }
 
@@ -824,9 +758,18 @@ export const compileLesson = (documents: LessonDocuments, catalog?: VisualizerCa
   const root = requireMap(lesson.value, '', lesson.spans, diagnostics)
   if (!root) return { ok: false, diagnostics }
   checkFields(root, ['version', 'id', 'default_locale', 'inputs', 'constants', 'graphs', 'steps', 'limits'], '', lesson.spans, diagnostics)
-  const isV1 = root.version === 1
-  const isV2 = root.version === undefined || root.version === 2
-  if (!isV1 && !isV2) diagnostics.push(diagnostic('lesson.unsupported-version', 'Unsupported Lesson version.', 'version', lesson.spans.get('version'), { version: typeof root.version === 'number' ? root.version : null }))
+  if (root.version !== undefined && root.version !== 2) {
+    const version = typeof root.version === 'number' ? root.version : null
+    return { ok: false, diagnostics: [diagnostic(
+      'lesson.unsupported-version',
+      version === 1
+        ? 'Lesson schema v1 has retired; see docs/MIGRATION-v2.md to migrate to version 2.'
+        : 'Unsupported Lesson version.',
+      'version',
+      lesson.spans.get('version'),
+      { version },
+    )] }
+  }
   if (typeof root.id !== 'string' || !identifier.test(root.id)) diagnostics.push(diagnostic('lesson.invalid-input', 'Lesson ID is invalid.', 'id', lesson.spans.get('id')))
   if (typeof root.default_locale !== 'string') diagnostics.push(diagnostic('lesson.invalid-input', 'Default locale is invalid.', 'default_locale', lesson.spans.get('default_locale')))
   const inputMap = requireMap(root.inputs, 'inputs', lesson.spans, diagnostics) ?? {}
@@ -856,7 +799,6 @@ export const compileLesson = (documents: LessonDocuments, catalog?: VisualizerCa
       continue
     }
     if (constant.kind === 'table') {
-      if (!isV2) diagnostics.push(diagnostic('lesson.v2-feature-in-v1', 'Table constants require version: 2.', path, lesson.spans.get(path)))
       checkFields(constant, ['kind', 'entryBits', 'value'], path, lesson.spans, diagnostics)
       const entryBits = constant.entryBits
       const value = constant.value
@@ -875,7 +817,7 @@ export const compileLesson = (documents: LessonDocuments, catalog?: VisualizerCa
   for (const [id, raw] of Object.entries(graphMap)) {
     if (!identifier.test(id)) diagnostics.push(diagnostic('lesson.invalid-input', 'Graph ID is invalid.', `graphs.${id}`, lesson.spans.get(`graphs.${id}`)))
     else {
-      const compiled = compileGraph(id, raw, `graphs.${id}`, lesson.spans, diagnostics, isV2, tables, constants)
+      const compiled = compileGraph(id, raw, `graphs.${id}`, lesson.spans, diagnostics, tables, constants)
       if (compiled) graphInfo[id] = compiled
     }
   }
@@ -1002,8 +944,8 @@ export const compileLesson = (documents: LessonDocuments, catalog?: VisualizerCa
         checkFields(presentation, ['kind', 'algorithm', 'variant', 'direction', 'labels', 'mode', 'overlay'], `${path}.presentation`, lesson.spans, diagnostics)
         const kind = presentation.kind
         if (presentation.overlay !== undefined && typeof presentation.overlay !== 'boolean') diagnostics.push(diagnostic('lesson.invalid-input', 'Overlay must be a boolean.', `${path}.presentation.overlay`, lesson.spans.get(`${path}.presentation.overlay`)))
-        if (presentation.overlay === true && (!isV2 || kind !== 'spn-cipher' || presentation.mode === 'key-expansion')) diagnostics.push(diagnostic('lesson.invalid-overlay-kind', 'Only a v2 spn-cipher presentation supports an overlay.', `${path}.presentation.overlay`, lesson.spans.get(`${path}.presentation.overlay`)))
-        if (presentation.mode !== undefined && (!isV2 || kind !== 'spn-cipher' || presentation.mode !== 'key-expansion')) diagnostics.push(diagnostic('lesson.invalid-input', 'Standalone schedule mode requires a v2 spn-cipher presentation.', `${path}.presentation.mode`, lesson.spans.get(`${path}.presentation.mode`)))
+        if (presentation.overlay === true && (kind !== 'spn-cipher' || presentation.mode === 'key-expansion')) diagnostics.push(diagnostic('lesson.invalid-overlay-kind', 'Only a v2 spn-cipher presentation supports an overlay.', `${path}.presentation.overlay`, lesson.spans.get(`${path}.presentation.overlay`)))
+        if (presentation.mode !== undefined && (kind !== 'spn-cipher' || presentation.mode !== 'key-expansion')) diagnostics.push(diagnostic('lesson.invalid-input', 'Standalone schedule mode requires a v2 spn-cipher presentation.', `${path}.presentation.mode`, lesson.spans.get(`${path}.presentation.mode`)))
         const algorithm = presentation.algorithm
         const variant = presentation.variant
         const direction = presentation.direction
@@ -1012,17 +954,9 @@ export const compileLesson = (documents: LessonDocuments, catalog?: VisualizerCa
           if (typeof textId !== 'string' || !identity) diagnostics.push(diagnostic('lesson.invalid-input', 'Presentation labels must map operation identities to text IDs.', `${path}.presentation.labels.${identity}`, lesson.spans.get(`${path}.presentation.labels.${identity}`)))
           else textIds.add(textId)
         }
-        if (!isV2 && presentation.labels !== undefined) diagnostics.push(diagnostic('lesson.v2-feature-in-v1', 'Presentation labels require version: 2.', `${path}.presentation.labels`, lesson.spans.get(`${path}.presentation.labels`)))
-        const validVariant = variant === 128 || variant === 192 || variant === 256
-        if (isV2 && (kind === 'block-cipher' || kind === 'key-expansion')) {
-          diagnostics.push(diagnostic('lesson.v1-feature-in-v2', 'This presentation is only supported by version: 1.', `${path}.presentation.kind`, lesson.spans.get(`${path}.presentation.kind`)))
-        } else if (!isV2 && kind === 'spn-cipher') {
-          diagnostics.push(diagnostic('lesson.v2-feature-in-v1', 'This presentation requires version: 2.', `${path}.presentation.kind`, lesson.spans.get(`${path}.presentation.kind`)))
-        } else if (kind === 'block-cipher' && algorithm === 'AES' && validVariant && (direction === 'encrypt' || direction === 'decrypt')) {
-          compiled.presentation = { kind, algorithm, variant, direction, ...(labels ? { labels: labels as Record<string, string> } : {}) }
-        } else if (kind === 'key-expansion' && algorithm === 'AES' && validVariant && direction === undefined) {
-          compiled.presentation = { kind, algorithm, variant, ...(labels ? { labels: labels as Record<string, string> } : {}) }
-        } else if (isV2 && kind === 'spn-cipher') {
+        if (kind === 'block-cipher' || kind === 'key-expansion') {
+          diagnostics.push(diagnostic('lesson.v1-feature-in-v2', 'This presentation kind was retired with Lesson schema v1; see docs/MIGRATION-v2.md.', `${path}.presentation.kind`, lesson.spans.get(`${path}.presentation.kind`)))
+        } else if (kind === 'spn-cipher') {
           const comparisonGraph = fields(fields(step.visualizer)?.compare)?.graph
           const graphId = typeof comparisonGraph === 'string' ? comparisonGraph : compiled.execute?.graph
           const rows = presentation.mode !== 'key-expansion' ? spnCipherRows(
@@ -1048,19 +982,20 @@ export const compileLesson = (documents: LessonDocuments, catalog?: VisualizerCa
       const visualizer = requireMap(step.visualizer, `${path}.visualizer`, lesson.spans, diagnostics)
       if (visualizer) {
         checkFields(visualizer, ['id', 'bindings', 'compare', 'options'], `${path}.visualizer`, lesson.spans, diagnostics)
-        const v2Comparison = isV2 && visualizer.id === 'avalanche@1' && ['generic', 'avalanche'].includes(fields(visualizer.compare)?.kind as string)
-        const v2VisualizerCode = isV2 && (visualizer.id === 'teaching-spn@1' || visualizer.id === 'avalanche@1' && !v2Comparison)
-        const unsupportedV2Visualizer = isV2 && visualizer.id === 'avalanche@1' && !v2Comparison
-        if (isV2 && visualizer.compare !== undefined && !v2Comparison) diagnostics.push(diagnostic('lesson.v2-unsupported', 'Only generic and avalanche comparisons are supported by version: 2.', `${path}.visualizer.compare`, lesson.spans.get(`${path}.visualizer.compare`)))
-        if (v2VisualizerCode) diagnostics.push(diagnostic(
-          visualizer.id === 'teaching-spn@1' ? 'lesson.v1-feature-in-v2' : 'lesson.v2-unsupported',
-          visualizer.id === 'teaching-spn@1' ? 'This visualizer is only supported by version: 1.' : 'This visualizer is not supported by version: 2.',
+        const comparisonKind = fields(visualizer.compare)?.kind
+        const supportedComparison = visualizer.id === 'avalanche@1' && (comparisonKind === 'generic' || comparisonKind === 'avalanche')
+        if (visualizer.compare !== undefined && !supportedComparison) diagnostics.push(diagnostic('lesson.v2-unsupported', 'Only generic and avalanche comparisons are supported.', `${path}.visualizer.compare`, lesson.spans.get(`${path}.visualizer.compare`)))
+        if (visualizer.id === 'teaching-spn@1') diagnostics.push(diagnostic(
+          'lesson.v1-feature-in-v2',
+          'The teaching-spn@1 visualizer was retired with Lesson schema v1; see docs/MIGRATION-v2.md.',
           `${path}.visualizer.id`,
           lesson.spans.get(`${path}.visualizer.id`),
         ))
-        const descriptor = typeof visualizer.id === 'string' ? catalog?.get(visualizer.id) : undefined
+        const descriptor = visualizer.id === 'teaching-spn@1'
+          ? undefined
+          : typeof visualizer.id === 'string' ? catalog?.get(visualizer.id) : undefined
         if (!descriptor) {
-          if (!unsupportedV2Visualizer && !v2VisualizerCode) diagnostics.push(diagnostic('lesson.invalid-input', 'Visualizer is not registered.', `${path}.visualizer.id`, lesson.spans.get(`${path}.visualizer.id`)))
+          if (visualizer.id !== 'teaching-spn@1') diagnostics.push(diagnostic('lesson.invalid-input', 'Visualizer is not registered.', `${path}.visualizer.id`, lesson.spans.get(`${path}.visualizer.id`)))
         } else {
           const bindings = visualizer.bindings === undefined ? {} : requireMap(visualizer.bindings, `${path}.visualizer.bindings`, lesson.spans, diagnostics) ?? {}
           const execution = compiled.execute ? graphInfo[compiled.execute.graph] : undefined
@@ -1079,12 +1014,12 @@ export const compileLesson = (documents: LessonDocuments, catalog?: VisualizerCa
               const traced = trace && typeof trace.step === 'string' && typeof trace.trace === 'string'
                 ? (trace.step === step.id ? execution : executionSteps.get(trace.step))
                 : undefined
-              const available = trace && typeof trace.trace === 'string' && (
-                trace.trace === 'output' || (traced?.traceLevel === undefined && trace.trace in (traced?.outputTypes ?? {}))
+              const available = traced !== undefined && trace && typeof trace.trace === 'string' && (
+                trace.trace === 'output' || trace.trace in (traced.outputTypes ?? {})
               )
               if (!trace || typeof trace.step !== 'string' || typeof trace.trace !== 'string'
-                || !descriptor.tracePaths.includes(trace.trace) || !traced?.traceLevel
-                || !descriptor.traceLevels.includes(traced.traceLevel) || !available) {
+                || traced === undefined
+                || !descriptor.tracePaths.includes(trace.trace) || !descriptor.traceLevels.includes('detail') || !available) {
                 diagnostics.push(diagnostic('lesson.invalid-step-reference', 'Visualizer trace binding is invalid.', bindingPath, lesson.spans.get(bindingPath)))
               }
             }
@@ -1111,7 +1046,7 @@ export const compileLesson = (documents: LessonDocuments, catalog?: VisualizerCa
             const comparePath = `${path}.visualizer.compare`
             const compare = requireMap(visualizer.compare, comparePath, lesson.spans, diagnostics)
             if (compare) {
-              checkFields(compare, ['kind', 'graph', 'bindings', 'traceLevel', ...(isV2 && compare.kind === 'avalanche' ? ['sources', 'keyChange'] : [])], comparePath, lesson.spans, diagnostics)
+              checkFields(compare, ['kind', 'graph', 'bindings', 'traceLevel', ...(compare.kind === 'avalanche' ? ['sources', 'keyChange'] : [])], comparePath, lesson.spans, diagnostics)
               const graph = typeof compare.graph === 'string' ? graphInfo[compare.graph] : undefined
               const compareBindings = requireMap(compare.bindings, `${comparePath}.bindings`, lesson.spans, diagnostics) ?? {}
               const resolvedBindings: Record<string, LessonComparisonBinding> = {}
@@ -1137,16 +1072,15 @@ export const compileLesson = (documents: LessonDocuments, catalog?: VisualizerCa
               for (const input of Object.keys(graph?.sourceTypes ?? {})) {
                 if (!resolvedBindings[input]) diagnostics.push(diagnostic('lesson.invalid-step-reference', 'Every comparison graph source needs a binding.', `${comparePath}.bindings`, lesson.spans.get(`${comparePath}.bindings`)))
               }
-              if ((compare.kind !== 'avalanche' && compare.kind !== 'generic')
-                || (!isV2 && compare.kind === 'avalanche' && (changedInputs.length !== 1 || changedInputs[0] !== 'plaintext'))) {
+              if (compare.kind !== 'avalanche' && compare.kind !== 'generic') {
                 diagnostics.push(diagnostic('lesson.invalid-input', 'Avalanche comparisons must vary only the plaintext binding.', comparePath, lesson.spans.get(comparePath)))
               }
-              if (isV2 && compare.kind === 'avalanche' && compare.keyChange === undefined && (!Array.isArray(compare.sources) || compare.sources.length === 0
+              if (compare.kind === 'avalanche' && compare.keyChange === undefined && (!Array.isArray(compare.sources) || compare.sources.length === 0
                 || new Set(compare.sources).size !== compare.sources.length
                 || compare.sources.some((source) => typeof source !== 'string' || graph?.sourceTypes[source]?.family !== 'bits'))) {
                 diagnostics.push(diagnostic('lesson.invalid-input', 'Avalanche requires declared bit-valued graph sources.', `${comparePath}.sources`, lesson.spans.get(`${comparePath}.sources`)))
               }
-              if (isV2 && compare.keyChange !== undefined) {
+              if (compare.keyChange !== undefined) {
                 const original = steps.find((candidate) => candidate.id === compare.keyChange)?.visualizer?.compare
                 if (typeof compare.keyChange !== 'string' || !comparisonSteps.has(compare.keyChange)
                   || original?.kind !== 'avalanche' || original.keyChange || original.sources?.length !== 1
@@ -1155,7 +1089,7 @@ export const compileLesson = (documents: LessonDocuments, catalog?: VisualizerCa
                   diagnostics.push(diagnostic('lesson.invalid-step-reference', 'Key-change cipher requires an earlier original-source avalanche comparison.', `${comparePath}.keyChange`, lesson.spans.get(`${comparePath}.keyChange`)))
                 }
               }
-              if (!graph || (!isV2 && graph.traceLevel !== 'detail') || compare.traceLevel !== 'detail'
+              if (!graph || compare.traceLevel !== 'detail'
                 || descriptor.trace?.family !== 'comparison' || descriptor.trace.level !== 'detail') {
                 diagnostics.push(diagnostic('lesson.invalid-step-reference', 'Visualizer comparison trace is invalid.', comparePath, lesson.spans.get(comparePath)))
               } else {
@@ -1163,15 +1097,15 @@ export const compileLesson = (documents: LessonDocuments, catalog?: VisualizerCa
                   id: visualizer.id as string,
                   compare: {
                     kind: compare.kind as LessonComparison['kind'],
-                    ...(isV2 && compare.kind === 'avalanche' && compare.sources !== undefined ? { sources: compare.sources as string[] } : {}),
-                    ...(isV2 && typeof compare.keyChange === 'string' ? { keyChange: compare.keyChange } : {}),
+                    ...(compare.kind === 'avalanche' && compare.sources !== undefined ? { sources: compare.sources as string[] } : {}),
+                    ...(typeof compare.keyChange === 'string' ? { keyChange: compare.keyChange } : {}),
                     graph: compare.graph as string,
                     bindings: resolvedBindings,
                     traceLevel: 'detail',
                   },
                   options,
                 }
-                if (isV2) comparisonSteps.set(step.id, graph)
+                comparisonSteps.set(step.id, graph)
               }
             }
           }
@@ -1243,7 +1177,7 @@ export const compileLesson = (documents: LessonDocuments, catalog?: VisualizerCa
           && fields(compiled.visualizer.bindings?.trace)?.step === step.id
           && sameReference(compiled.visualizer.bindings?.plaintext, ports.text)
           && sameReference(compiled.visualizer.bindings?.policy, ports.policy)
-      if (!isV2 || !node?.operation?.startsWith('classical.') || !ownsPresentation) {
+      if (!node?.operation?.startsWith('classical.') || !ownsPresentation) {
         diagnostics.push(diagnostic('lesson.invalid-input', 'Same-Step editors require a v2 classical execution using source operands and its own presentation.', path, lesson.spans.get(path)))
       } else {
         compiled.classicalEdit = { node }
@@ -1370,7 +1304,7 @@ export const compileLesson = (documents: LessonDocuments, catalog?: VisualizerCa
   }
   if (typeof root.default_locale === 'string' && !locales[root.default_locale]) diagnostics.push(diagnostic('lesson.invalid-input', 'Default locale document is required.', 'default_locale', lesson.spans.get('default_locale')))
   if (diagnostics.length) return { ok: false, diagnostics }
-  const notices: LessonNotice[] = isV1 ? [{ severity: 'warning', code: 'lesson.schema-v1-deprecated', path: 'version', message: 'Lesson schema v1 is deprecated; see docs/MIGRATION-v2.md.' }] : []
+  const notices: LessonNotice[] = []
   return {
     ok: true,
     value: {

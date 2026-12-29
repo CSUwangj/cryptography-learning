@@ -49,13 +49,19 @@ it('identifies the public release and pinned Node runtime', () => {
     .toEqual(invoke('--version').report)
 })
 
-const v1 = readDocuments(join(frontend, 'src/lesson_runtime/fixture'))
+const base = readDocuments(join(frontend, 'src/lesson_runtime/fixture'))
 const v2 = readDocuments(join(frontend, '../docs/examples/migration/xor-v2'))
-const wrongAnswer = { ...v1, lesson: v1.lesson.replace('value: "0x0ff0"', 'value: "0x0000"') }
-const failure = parse(v1.lesson)
+const wrongAnswer = { ...base, lesson: base.lesson.replace('value: "0x0ff0"', 'value: "0x0000"') }
+const failure = parse(base.lesson)
 failure.graphs = { failure: { nodes: [{ id: 'fail', operation: 'test.throw@1' }], outputs: [{ node: 'fail', port: 'value' }] } }
 failure.steps = [{ id: 'fail', execute: { graph: 'failure', bindings: {} }, accepted_error_codes: ['operation-failed'] }]
-const acceptedError = { ...v1, lesson: stringify(failure) }
+const acceptedError = { ...base, lesson: stringify(failure) }
+const omittedVersion = { ...base, lesson: base.lesson.replace(/^version: 2\n/, '') }
+const explicitV1 = { ...base, lesson: base.lesson.replace(/^version: 2\n/, 'version: 1\n') }
+const retiredGraphField = { ...base, lesson: base.lesson.replace('  xor:\n', '  xor:\n    traceLevel: summary\n') }
+const retiredPresentationLesson = parse(base.lesson)
+retiredPresentationLesson.steps[2].presentation = { kind: 'block-cipher', algorithm: 'AES', variant: 128, direction: 'encrypt' }
+const retiredPresentation = { ...base, lesson: stringify(retiredPresentationLesson, { aliasDuplicateObjects: false }) }
 const defaultFlip = parse(dataAvalancheDocuments.lesson)
 defaultFlip.inputs['changed-data'].default = '0xc0'
 const aes = readFileSync(join(frontend, 'src/lesson_runtime/fixture/aes192-v2.yaml'), 'utf8')
@@ -74,7 +80,9 @@ delete failedComparison.steps[1].presentation
 it.each([
   ['profile-valid', readDocuments(join(profileFixtures, 'lesson-valid')), true],
   ['profile-invalid', readDocuments(join(profileFixtures, 'lesson-invalid')), false],
-  ['v1', v1, true],
+  ['base-v2', base, true],
+  ['omitted-version', omittedVersion, true],
+  ['explicit-v1', explicitV1, false],
   ['v2', v2, true],
   ['wrong-answer', wrongAnswer, true],
   ['accepted-error', acceptedError, true],
@@ -83,7 +91,9 @@ it.each([
   ['standalone-key-avalanche', schedule, true],
   ['dependent-key-overlay', overlay, true],
   ['invalid-reference', { ...v2, lesson: v2.lesson.replace('{constant: mask}', '{constant: absent}') }, false],
-  ['invalid-declaration', { ...v1, lesson: v1.lesson.replace('version: 1', 'version: 99') }, false],
+  ['invalid-declaration', { ...base, lesson: base.lesson.replace(/^version: 2\n/, 'version: 99\n') }, false],
+  ['retired-graph-field', retiredGraphField, false],
+  ['retired-presentation', retiredPresentation, false],
   ['invalid-default-comparison', { ...genericComparisonDocuments, lesson: genericComparisonDocuments.lesson.replace('kind: generic', 'kind: avalanche\n        sources: [data]') }, false],
   ['failed-generic-execution', { ...genericComparisonDocuments, lesson: stringify(failedComparison) }, false],
   ['invalid-dependent-overlay', { ...overlay, lesson: stringify(invalidOverlay, { aliasDuplicateObjects: false }) }, false],
@@ -96,16 +106,48 @@ it.each([
   expect(shared.ok).toBe(ok)
   expect(invoke('lesson', directory)).toEqual({ status: ok ? 0 : 1, report: shared })
   if (name === 'wrong-answer') expect(shared.dryRun?.steps).toContainEqual({ id: 'calculate', check: { kind: 'equal', matched: false } })
-  if (name === 'v1') {
-    expect(shared.notices.map(({ code }) => code)).toContain('lesson.schema-v1-deprecated')
+  if (name === 'base-v2') {
+    expect(shared.notices).toEqual([])
+    expect(shared.dryRun?.steps).toContainEqual({ id: 'calculate', check: { kind: 'equal', matched: true } })
     expect(shared.dryRun?.steps).toContainEqual({ id: 'identify-operation', check: { kind: 'choice' } })
+  }
+  if (name === 'omitted-version') expect(shared).toEqual(validateLessonDocuments(base, visualizerCatalog))
+  if (name === 'explicit-v1') {
+    expect(shared).toMatchObject({
+      ok: false,
+      notices: [],
+      diagnostics: [expect.objectContaining({
+        code: 'lesson.unsupported-version',
+        path: 'version',
+        details: { version: 1 },
+      })],
+    })
+    expect(shared.diagnostics[0].message).toMatch(/retired/i)
+    expect(shared.diagnostics[0].message).toContain('docs/MIGRATION-v2.md')
+    expect(shared.dryRun).toBeUndefined()
+  }
+  if (name === 'retired-graph-field') {
+    expect(shared.diagnostics).toContainEqual(expect.objectContaining({
+      code: 'lesson.v1-feature-in-v2',
+      path: 'graphs.xor.traceLevel',
+    }))
+    expect(shared.diagnostics.find(({ code }) => code === 'lesson.v1-feature-in-v2')?.message).toContain('docs/MIGRATION-v2.md')
+  }
+  if (name === 'retired-presentation') {
+    expect(shared.diagnostics).toContainEqual(expect.objectContaining({
+      code: 'lesson.v1-feature-in-v2',
+      path: 'steps.2.presentation.kind',
+    }))
   }
   if (name === 'accepted-error') expect(shared.dryRun?.steps[0]).toMatchObject({ execution: 'accepted-error', diagnostics: [{ code: 'operation-failed' }] })
   if (name === 'invalid-default-comparison' || name === 'invalid-dependent-overlay') {
     expect(compileLesson(documents, visualizerCatalog).ok).toBe(true)
     expect(shared.diagnostics[0].code).toBe('lesson.invalid-avalanche')
   }
-  if (name === 'invalid-declaration') expect(shared.diagnostics[0].span).toEqual({ file: 'lesson.yaml', line: 1, column: 10 })
+  if (name === 'invalid-declaration') {
+    expect(shared.diagnostics[0].code).toBe('lesson.unsupported-version')
+    expect(shared.diagnostics[0].span).toEqual({ file: 'lesson.yaml', line: 1, column: 10 })
+  }
   if (name === 'failed-generic-execution') {
     expect(compileLesson(documents, visualizerCatalog).ok).toBe(true)
     expect(shared.diagnostics[0].code).toBe('operation-failed')

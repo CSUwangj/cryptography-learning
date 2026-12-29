@@ -1,4 +1,4 @@
-version: 1
+version: 2
 id: classical-substitution
 default_locale: en-US
 inputs:
@@ -44,7 +44,6 @@ graphs:
           policy: {node: policy, port: value}
           direction: {node: direction, port: value}
     outputs: [{node: cipher, port: text}]
-    traceLevel: detail
 steps:
   - id: inputs
     inputs:
