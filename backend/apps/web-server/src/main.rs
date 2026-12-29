@@ -47,6 +47,9 @@ async fn main() {
             config_path: opt.config.clone(),
             static_root: opt.static_file_path.clone(),
             completion,
+            completion_default_user_id_filter: opt
+                .completion_default_user_id_filter()
+                .map(str::to_owned),
         },
         &content_source,
         identity.clone(),

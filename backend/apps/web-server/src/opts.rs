@@ -61,6 +61,11 @@ pub struct Opt {
     /// Durable Completion Claims SQLite path. Must be paired with `--completion-config`.
     #[arg(long, env = "COMPLETION_DB")]
     pub completion_db: Option<PathBuf>,
+
+    /// Optional Completion Records User ID regular-expression display default.
+    /// Missing or empty means no default; any nonempty value is preserved verbatim.
+    #[arg(long, env = "COMPLETION_DEFAULT_USER_ID_FILTER")]
+    pub completion_default_user_id_filter: Option<String>,
 }
 
 impl Opt {
@@ -79,6 +84,16 @@ impl Opt {
             })),
             (Some(_), None) | (None, Some(_)) => Err(CompletionOptionsError::IncompletePair),
         }
+    }
+
+    /// Resolve the optional Completion Records User ID display default.
+    ///
+    /// Missing or empty yields no default. Any nonempty value is preserved
+    /// verbatim, including anchors, backslashes and surrounding spaces.
+    pub fn completion_default_user_id_filter(&self) -> Option<&str> {
+        self.completion_default_user_id_filter
+            .as_deref()
+            .filter(|value| !value.is_empty())
     }
 }
 
@@ -152,6 +167,48 @@ mod tests {
                 config: PathBuf::from("/etc/completion.ron"),
                 database: PathBuf::from("/var/completion.sqlite"),
             }))
+        );
+    }
+
+    #[test]
+    fn completion_default_user_id_filter_is_none_when_missing_or_empty() {
+        let missing = parse(&["cryptography-learning", "--static", "/www"]);
+        assert_eq!(missing.completion_default_user_id_filter(), None);
+
+        let empty = parse(&[
+            "cryptography-learning",
+            "--static",
+            "/www",
+            "--completion-default-user-id-filter",
+            "",
+        ]);
+        assert_eq!(empty.completion_default_user_id_filter(), None);
+    }
+
+    #[test]
+    fn completion_default_user_id_filter_preserves_nonempty_values_verbatim() {
+        let anchored = parse(&[
+            "cryptography-learning",
+            "--static",
+            "/www",
+            "--completion-default-user-id-filter",
+            r"^2026\d{4}$",
+        ]);
+        assert_eq!(
+            anchored.completion_default_user_id_filter(),
+            Some(r"^2026\d{4}$")
+        );
+
+        let spaced = parse(&[
+            "cryptography-learning",
+            "--static",
+            "/www",
+            "--completion-default-user-id-filter",
+            "  ^(a|b) <x>&  ",
+        ]);
+        assert_eq!(
+            spaced.completion_default_user_id_filter(),
+            Some("  ^(a|b) <x>&  ")
         );
     }
 }

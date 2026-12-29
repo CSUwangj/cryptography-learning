@@ -17,7 +17,7 @@
   "completion": {
     "title": "完成记录",
     "courseRun": "课程运行",
-    "disclaimer": "这些记录为非正式记录。用户 ID 由用户自行填写，未经验证。",
+    "disclaimer": "这些记录为非正式记录。用户 ID 由用户自行填写，未经验证。显示 — 的单元格表示没有该实验的在线完成记录。",
     "student": "用户 ID",
     "students": "用户",
     "observedLabs": "已观察实验",
@@ -35,7 +35,56 @@
     "retry": "重试",
     "stale": "记录可能已过期",
     "empty": "课程运行 {{courseRunId}} 暂无完成记录",
-    "exportCsv": "导出 CSV"
+    "exportCsv": "导出 CSV",
+    "filter": {
+      "label": "按用户 ID 筛选",
+      "panelTitle": "用户筛选",
+      "activeAria": "当前筛选：{{value}}",
+      "allUsers": "全部用户",
+      "placeholder": "正则表达式",
+      "example": "示例：`{{search}}` 同时出现在 `{{idA}}` 和 `{{idB}}` 中，所以两者都能匹配；`{{anchored}}` 只从用户 ID 开头匹配，所以只匹配 `{{idA}}`。清空筛选可显示全部用户。",
+      "defaultLabel": "默认值：",
+      "noDefault": "部署时没有设置默认筛选。",
+      "clear": "清空",
+      "restoreDefault": "恢复默认",
+      "actionsLabel": "筛选操作",
+      "show": "展开筛选",
+      "hide": "收起筛选",
+      "showing": "显示 {{visible}} 名用户，共 {{total}} 名",
+      "invalid": "正则表达式无效。修正或清空后才能更新筛选结果。",
+      "invalidInitial": "正则表达式无效。修正或清空后才能查看记录。",
+      "invalidBadge": "表达式无效",
+      "noMatches": "没有符合当前筛选的用户。",
+      "lastValidEmpty": "上一次有效的筛选没有匹配到任何用户。"
+    },
+    "highlight": {
+      "legend": "带标记的单元格表示当前显示用户中该实验最早的完成记录。",
+      "earliestAria": "{{label}}：该实验最早完成",
+      "controlLabel": "首个完成高亮",
+      "options": {
+        "none": {
+          "name": "不显示首个完成"
+        },
+        "you-plain-1": {
+          "name": "静线内框"
+        },
+        "astra-plain-2": {
+          "name": "金色短划"
+        },
+        "astra-plain-3": {
+          "name": "折页角"
+        },
+        "astra-ornate-2": {
+          "name": "放射金印"
+        },
+        "astra-ornate-3": {
+          "name": "月桂双枝"
+        },
+        "sol-ornate-1": {
+          "name": "描金角框"
+        }
+      }
+    }
   },
   "practiceNavigation": {
     "label": "实践导航",

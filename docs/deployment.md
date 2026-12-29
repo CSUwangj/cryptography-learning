@@ -160,6 +160,37 @@ unit when copying.
 Embedded migrations run at process start before serving. Do not hand-edit the
 schema or invent a downgrade path.
 
+### Completion Records User ID filter default
+
+The web tier accepts an optional JavaScript regular-expression display default
+for the Completion Records User ID filter through
+`COMPLETION_DEFAULT_USER_ID_FILTER` or `--completion-default-user-id-filter`.
+Missing or empty shows all users. Any nonempty value is delivered verbatim to
+the browser: anchors, backslashes and surrounding spaces are not trimmed,
+rewritten or validated by the server. Invalid expressions are corrected in the
+browser. This setting only changes the default display filter; it changes no
+claims, keys, recording rules or grading.
+
+Use a synthetic anchored expression with one backslash before `d` as an example,
+such as `^2026\d{4}$`. In shell or Compose configuration, single-quote the value
+so configuration escaping preserves the backslash:
+
+```yaml
+services:
+  web-tier:
+    environment:
+      COMPLETION_DEFAULT_USER_ID_FILTER: '^2026\d{4}$'
+```
+
+The equivalent CLI option is `--completion-default-user-id-filter '^2026\d{4}$'`.
+
+The web tier injects only this display default into served `index.html` as
+`window.__COMPLETION_RUNTIME_CONFIG__` and the browser reads it on each page
+load. To set, change or remove the default, update the deployment configuration
+(environment variable or process option) and restart or redeploy the web tier.
+No Public image rebuild is required. Removing the value or setting it empty
+shows all users after the web-tier restart/redeploy and browser reload.
+
 ### Host Completion Relay
 
 Key generation, backend registration, rotation, failed-delivery evidence, and

@@ -17,7 +17,7 @@
   "completion": {
     "title": "Completion Records",
     "courseRun": "Course Run",
-    "disclaimer": "These records are unofficial. User IDs are self-asserted and unauthenticated.",
+    "disclaimer": "These records are unofficial. User IDs are self-asserted and unauthenticated. A cell showing — means there is no online completion record for that Lab.",
     "student": "User ID",
     "students": "Users",
     "observedLabs": "Observed Labs",
@@ -35,7 +35,56 @@
     "retry": "Retry",
     "stale": "Records may be out of date",
     "empty": "No Completion Records for {{courseRunId}}",
-    "exportCsv": "Export CSV"
+    "exportCsv": "Export CSV",
+    "filter": {
+      "label": "Filter by User ID",
+      "panelTitle": "User filter",
+      "activeAria": "Active filter: {{value}}",
+      "allUsers": "All users",
+      "placeholder": "Regular expression",
+      "example": "Example: `{{search}}` appears in both `{{idA}}` and `{{idB}}`, so it matches both. `{{anchored}}` matches only at the start of a User ID, so it matches only `{{idA}}`. Clear the filter to show all users.",
+      "defaultLabel": "Default: ",
+      "noDefault": "No default filter is set for this deployment.",
+      "clear": "Clear",
+      "restoreDefault": "Restore default",
+      "actionsLabel": "Filter actions",
+      "show": "Show filter",
+      "hide": "Hide filter",
+      "showing": "Showing {{visible}} of {{total}} users",
+      "invalid": "The regular expression is invalid. Fix or clear it to update the results.",
+      "invalidInitial": "The regular expression is invalid. Fix or clear it to view records.",
+      "invalidBadge": "Invalid expression",
+      "noMatches": "No users match the current filter.",
+      "lastValidEmpty": "The last valid filter matched no users."
+    },
+    "highlight": {
+      "legend": "Marked cells show the earliest completion recorded for each Lab among the displayed users.",
+      "earliestAria": "{{label}}: earliest completion in this Lab",
+      "controlLabel": "Earliest highlight",
+      "options": {
+        "none": {
+          "name": "Hide earliest completion"
+        },
+        "you-plain-1": {
+          "name": "Quiet Inset"
+        },
+        "astra-plain-2": {
+          "name": "Gold Underline"
+        },
+        "astra-plain-3": {
+          "name": "Folded Corner"
+        },
+        "astra-ornate-2": {
+          "name": "Sunburst Seal"
+        },
+        "astra-ornate-3": {
+          "name": "Laurel Sprigs"
+        },
+        "sol-ornate-1": {
+          "name": "Gilt Bracket Frame"
+        }
+      }
+    }
   },
   "practiceNavigation": {
     "label": "Practice Navigation",

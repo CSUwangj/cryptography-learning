@@ -52,6 +52,7 @@ pub struct BootstrapPaths {
     pub config_path: PathBuf,
     pub static_root: PathBuf,
     pub completion: Option<CompletionModulePaths>,
+    pub completion_default_user_id_filter: Option<String>,
 }
 
 /// Successfully initialized application state ready to serve.
@@ -63,6 +64,7 @@ pub struct Application {
     static_root: PathBuf,
     identity: ProcessIdentity,
     completion: Option<CompletionService>,
+    completion_default_user_id_filter: Option<String>,
 }
 
 /// Reasons bootstrap refuses to start serving.
@@ -112,7 +114,7 @@ impl Application {
         identity: ProcessIdentity,
     ) -> Result<Self, BootstrapError> {
         let raw = load_raw_configuration(&paths.config_path)?;
-        Self::from_raw(
+        let app = Self::from_raw(
             raw,
             &paths.static_root,
             content_source,
@@ -120,7 +122,10 @@ impl Application {
             paths.completion.as_ref(),
             Arc::new(SystemClock) as Arc<dyn Clock>,
         )
-        .await
+        .await?;
+        Ok(app.with_completion_default_user_id_filter(
+            paths.completion_default_user_id_filter.clone(),
+        ))
     }
 
     /// Construct from already-parsed configuration (test seam helper).
@@ -161,7 +166,13 @@ impl Application {
             static_root: static_root.to_path_buf(),
             identity,
             completion,
+            completion_default_user_id_filter: None,
         })
+    }
+
+    pub(crate) fn with_completion_default_user_id_filter(mut self, value: Option<String>) -> Self {
+        self.completion_default_user_id_filter = value.filter(|value| !value.is_empty());
+        self
     }
 
     pub fn practice_catalog(&self) -> &PracticeCatalog {
@@ -186,6 +197,10 @@ impl Application {
 
     pub fn completion(&self) -> Option<&CompletionService> {
         self.completion.as_ref()
+    }
+
+    pub fn completion_default_user_id_filter(&self) -> Option<&str> {
+        self.completion_default_user_id_filter.as_deref()
     }
 
     /// Readiness reflects successful bootstrap: modules initialized and static assets present.
@@ -343,6 +358,7 @@ mod tests {
                 config_path,
                 static_root,
                 completion: None,
+                completion_default_user_id_filter: None,
             },
             &InMemoryLabContentSource::default(),
             ProcessIdentity::unknown(),
@@ -458,6 +474,7 @@ mod tests {
                 config_path,
                 static_root,
                 completion: None,
+                completion_default_user_id_filter: Some(r"^2026\d{4}$".to_string()),
             },
             &source,
             ProcessIdentity::unknown(),
@@ -465,6 +482,10 @@ mod tests {
         .await
         .expect("path-based bootstrap");
         assert!(app.is_ready());
+        assert_eq!(
+            app.completion_default_user_id_filter(),
+            Some(r"^2026\d{4}$")
+        );
     }
 
     #[tokio::test]

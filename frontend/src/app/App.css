@@ -34,6 +34,13 @@
   --completion-export-hover: #3c4a44;
   --completion-export-disabled: #d5d8d3;
   --completion-export-disabled-text: #6b726d;
+  --completion-highlight-ink: #1b6243;
+  --completion-highlight-ink-soft: #26302c;
+  --completion-highlight-gold: #8a5a00;
+  --completion-highlight-inset-line: color-mix(in srgb, var(--completion-highlight-ink) 62%, transparent);
+  --completion-highlight-inset-outline: color-mix(in srgb, var(--completion-highlight-ink) 22%, transparent);
+  --completion-error: #9f2f2f;
+  --completion-error-bg: #fbecec;
 }
 
 body.bp6-dark {
@@ -67,6 +74,13 @@ body.bp6-dark {
   --completion-export-hover: #71889a;
   --completion-export-disabled: #394b59;
   --completion-export-disabled-text: #a7b6c2;
+  --completion-highlight-ink: #a7f3d0;
+  --completion-highlight-ink-soft: #f5f8fa;
+  --completion-highlight-gold: #f2c879;
+  --completion-highlight-inset-line: color-mix(in srgb, var(--completion-highlight-ink) 62%, transparent);
+  --completion-highlight-inset-outline: color-mix(in srgb, var(--completion-highlight-ink) 35%, transparent);
+  --completion-error: #ffb4b4;
+  --completion-error-bg: rgba(159, 47, 47, 0.28);
 }
 
 .app {

@@ -101,6 +101,9 @@ async fn spa_fallback(State(state): State<AppState>, method: Method, uri: Uri) -
     let candidate = state.static_root.join(relative);
 
     if candidate.is_file() {
+        if candidate == state.static_root.join("index.html") {
+            return serve_spa_index(&state).await;
+        }
         return serve_static_file(candidate).await;
     }
 
@@ -109,16 +112,64 @@ async fn spa_fallback(State(state): State<AppState>, method: Method, uri: Uri) -
         return StatusCode::NOT_FOUND.into_response();
     }
 
+    serve_spa_index(&state).await
+}
+
+async fn serve_spa_index(state: &AppState) -> Response {
     let index = state.static_root.join("index.html");
     match tokio::fs::read(&index).await {
-        Ok(bytes) => (
-            StatusCode::OK,
-            [(header::CONTENT_TYPE, "text/html; charset=utf-8")],
-            bytes,
-        )
-            .into_response(),
+        Ok(bytes) => {
+            let Some(filter) = state.application.completion_default_user_id_filter() else {
+                return (
+                    StatusCode::OK,
+                    [(header::CONTENT_TYPE, "text/html; charset=utf-8")],
+                    bytes,
+                )
+                    .into_response();
+            };
+            let html = String::from_utf8_lossy(&bytes);
+            let body = inject_runtime_config(html.as_ref(), filter);
+            (
+                StatusCode::OK,
+                [(header::CONTENT_TYPE, "text/html; charset=utf-8")],
+                body,
+            )
+                .into_response()
+        }
         Err(_) => StatusCode::NOT_FOUND.into_response(),
     }
+}
+
+fn inject_runtime_config(html: &str, filter: &str) -> String {
+    let Ok(config) = serde_json::to_string(&serde_json::json!({
+        "defaultUserIdFilter": filter,
+    })) else {
+        return html.to_string();
+    };
+    let safe_config = config
+        .replace('<', "\\u003c")
+        .replace('>', "\\u003e")
+        .replace('&', "\\u0026");
+    let script = format!("<script>window.__COMPLETION_RUNTIME_CONFIG__ = {safe_config};</script>");
+    let lower = html.to_ascii_lowercase();
+    let insert_at = lower
+        .match_indices("<head")
+        .find_map(|(index, _)| {
+            lower
+                .as_bytes()
+                .get(index + "<head".len())
+                .is_some_and(|byte| matches!(*byte, b'>' | b' ' | b'\t' | b'\n' | b'\r'))
+                .then_some(index)
+        })
+        .and_then(|head_start| {
+            lower[head_start..]
+                .find('>')
+                .map(|relative_end| head_start + relative_end + 1)
+        });
+    if let Some(insert_at) = insert_at {
+        return format!("{}{}{}", &html[..insert_at], script, &html[insert_at..]);
+    }
+    format!("{script}{html}")
 }
 
 async fn log_failed_requests(req: Request<Body>, next: Next) -> Response {
@@ -211,6 +262,13 @@ mod tests {
     }
 
     async fn sample_app(static_root: &Path) -> Application {
+        sample_app_with_filter(static_root, None).await
+    }
+
+    async fn sample_app_with_filter(
+        static_root: &Path,
+        completion_default_user_id_filter: Option<&str>,
+    ) -> Application {
         fs::create_dir_all(static_root).unwrap();
         fs::write(
             static_root.join("index.html"),
@@ -271,6 +329,18 @@ mod tests {
         )
         .await
         .unwrap()
+        .with_completion_default_user_id_filter(
+            completion_default_user_id_filter.map(str::to_owned),
+        )
+    }
+
+    fn injected_runtime_filter(html: &str) -> Option<String> {
+        let marker = "window.__COMPLETION_RUNTIME_CONFIG__ = ";
+        let start = html.find(marker)? + marker.len();
+        let rest = &html[start..];
+        let end = rest.find(";</script>")?;
+        let config: Value = serde_json::from_str(&rest[..end]).ok()?;
+        config["defaultUserIdFilter"].as_str().map(str::to_owned)
     }
 
     async fn body_text(response: Response) -> String {
@@ -495,6 +565,115 @@ mod tests {
             .unwrap();
         assert_eq!(root.status(), StatusCode::OK);
         assert!(body_text(root).await.contains("Crypto Learn"));
+    }
+
+    #[tokio::test]
+    async fn spa_index_injects_runtime_filter_with_safe_json() {
+        let tmp = tempfile::tempdir().unwrap();
+        let router = app_router(sample_app_with_filter(tmp.path(), Some(r"^2026\d{4}$")).await);
+
+        for path in ["/", "/completion/spring-2026", "/index.html"] {
+            let response = router
+                .clone()
+                .oneshot(Request::builder().uri(path).body(Body::empty()).unwrap())
+                .await
+                .unwrap();
+            assert_eq!(response.status(), StatusCode::OK);
+            let body = body_text(response).await;
+            assert_eq!(
+                injected_runtime_filter(&body),
+                Some(r"^2026\d{4}$".to_string())
+            );
+            assert_eq!(body.matches("__COMPLETION_RUNTIME_CONFIG__").count(), 1);
+            assert!(body.contains(r#""defaultUserIdFilter":"^2026\\d{4}$""#));
+        }
+
+        let script_sensitive = r"^2026\d{4}$ </script>&<tag> </script>";
+        let router = app_router(sample_app_with_filter(tmp.path(), Some(script_sensitive)).await);
+        let response = router
+            .oneshot(Request::builder().uri("/").body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let body = body_text(response).await;
+        assert!(!body.contains("</script>&<tag>"));
+        assert!(!body.contains("<tag>"));
+        assert!(body.contains("\\u003c/script\\u003e"));
+        assert!(body.contains("\\u0026"));
+        assert_eq!(
+            injected_runtime_filter(&body),
+            Some(script_sensitive.to_string())
+        );
+    }
+
+    #[tokio::test]
+    async fn spa_index_omits_runtime_filter_when_missing_or_empty() {
+        let tmp = tempfile::tempdir().unwrap();
+        let missing = app_router(sample_app(tmp.path()).await);
+        let response = missing
+            .oneshot(Request::builder().uri("/").body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        let body = body_text(response).await;
+        assert!(body.contains("id=\"root\""));
+        assert!(!body.contains("__COMPLETION_RUNTIME_CONFIG__"));
+
+        let empty = app_router(sample_app_with_filter(tmp.path(), Some("")).await);
+        let response = empty
+            .oneshot(
+                Request::builder()
+                    .uri("/completion/spring-2026")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let body = body_text(response).await;
+        assert!(body.contains("id=\"root\""));
+        assert!(!body.contains("__COMPLETION_RUNTIME_CONFIG__"));
+    }
+
+    #[tokio::test]
+    async fn runtime_filter_does_not_change_assets_or_reserved_paths() {
+        let tmp = tempfile::tempdir().unwrap();
+        let router = app_router(sample_app_with_filter(tmp.path(), Some(r"^2026\d{4}$")).await);
+
+        let asset = router
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/assets/main.js")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(asset.status(), StatusCode::OK);
+        assert_eq!(body_text(asset).await, "export {};");
+
+        let missing_asset = router
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/assets/missing.js")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(missing_asset.status(), StatusCode::NOT_FOUND);
+
+        let ready = router
+            .oneshot(
+                Request::builder()
+                    .uri("/health/ready")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(ready.status(), StatusCode::OK);
+        assert_eq!(body_text(ready).await, "ready");
     }
 
     #[tokio::test]
