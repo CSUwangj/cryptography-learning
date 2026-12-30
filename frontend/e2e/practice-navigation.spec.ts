@@ -121,8 +121,7 @@ const measureCalloutDisclosure = async (button: Locator) => button.evaluate((ele
   const lineRects = Array.from(range.getClientRects())
     .filter((rect) => rect.width > 0.5 && rect.height > 0.5)
     .sort((first, second) => first.top - second.top)
-  const firstLine = lineRects[0]
-  const firstLineCenterY = firstLine ? (firstLine.top + firstLine.bottom) / 2 : titleRect.top + lineHeight / 2
+  const firstLineBoxCenterY = titleRect.top + lineHeight / 2
   const pathLength = path.getTotalLength()
   const points = Array.from({ length: 96 }, (_, index) => path.getPointAtLength(pathLength * index / 95))
   const xs = points.map((point) => point.x)
@@ -164,7 +163,7 @@ const measureCalloutDisclosure = async (button: Locator) => button.evaluate((ele
     lineCount: new Set(lineRects.map((rect) => Math.round(rect.top))).size,
     lineHeight,
     titleHeight: titleRect.height,
-    firstLineCenterY,
+    firstLineBoxCenterY,
     titleBlockCenterY: (titleRect.top + titleRect.bottom) / 2,
     chevronCenterY: (svgRect.top + svgRect.bottom) / 2,
     iconCenterY: (iconRect.top + iconRect.bottom) / 2,
@@ -203,8 +202,8 @@ const expectCalloutDisclosure = async (
   expect(disclosure.withinCallout).toBe(true)
   expect(disclosure.glyphColor).toBe(disclosure.titleColor)
   expect(disclosure.buttonColor).toBe(disclosure.titleColor)
-  expect(Math.abs(disclosure.chevronCenterY - disclosure.firstLineCenterY)).toBeLessThanOrEqual(1.5)
-  expect(Math.abs(disclosure.iconCenterY - disclosure.firstLineCenterY)).toBeLessThanOrEqual(1.5)
+  expect(Math.abs(disclosure.chevronCenterY - disclosure.firstLineBoxCenterY)).toBeLessThanOrEqual(1.5)
+  expect(Math.abs(disclosure.iconCenterY - disclosure.firstLineBoxCenterY)).toBeLessThanOrEqual(1.5)
   expect(disclosure.iconLeft).toBeGreaterThanOrEqual(disclosure.titleRight - 0.5)
   expect(disclosure.iconLeft).toBeGreaterThanOrEqual(disclosure.buttonLeft - 0.5)
   expect(disclosure.iconRight).toBeLessThanOrEqual(disclosure.buttonRight + 0.5)
@@ -227,6 +226,61 @@ const expectLeadingCalloutIcon = async (callout: Locator, iconName: string) => {
     return first.matches(`[data-icon="${name}"]`) || first.querySelector(`[data-icon="${name}"]`) !== null
   }, iconName)).toBe(true)
 }
+
+test.describe('Lab callout alignment (#175)', () => {
+  for (const theme of ['light', 'dark']) {
+    test(`keeps Lab callout disclosure aligned in ${theme} theme`, async ({ page }) => {
+      const wrappingTitle = 'Confirm that every endpoint and port matches the instructions before starting the Challenge'
+      const wrappingBody = 'Continue after checking the endpoints.'
+      const expanded = `${lab.data.lab.content}\n\n{% callout title="${wrappingTitle}" intent="success" icon="book" %}\n\n${wrappingBody}\n\n{% /callout %}`
+      await mockGraphQL(page, expanded)
+      await page.addInitScript((value) => localStorage.setItem('cryptography-learning-theme', value), theme)
+      await page.setViewportSize({ width: 390, height: 844 })
+      await page.goto('/practice/classical/affine')
+
+      await expect(page.locator('body')).toHaveClass(theme === 'dark' ? /bp6-dark/ : /^(?!.*bp6-dark)/)
+      const prose = page.locator('[data-markdown-root]')
+      await expect(prose.getByRole('heading', { name: 'Affine Cipher', exact: true })).toBeVisible()
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
+
+      for (const scenario of [
+        { title: 'Result saved', leadingIcon: 'tick', wrapped: false },
+        { title: wrappingTitle, leadingIcon: 'book', wrapped: true },
+      ]) {
+        const button = prose.getByRole('button', { name: scenario.title, exact: true })
+        const callout = button.locator('xpath=ancestor::*[contains(@class, "bp6-callout")][1]')
+        await expect(callout.getByRole('button')).toHaveCount(1)
+        await expect(button).toHaveAccessibleName(scenario.title)
+        await expect(button.locator(`[data-icon="${scenario.leadingIcon}"]`)).toHaveCount(0)
+        await expect(button).toHaveAttribute('aria-expanded', 'false')
+        await expect(callout.locator('p')).toHaveCount(0)
+        await expectLeadingCalloutIcon(callout, scenario.leadingIcon)
+        await expectCalloutDisclosure(button, { direction: 'right', wrapped: scenario.wrapped })
+
+        await button.click()
+        await expect(button).toHaveAttribute('aria-expanded', 'true')
+        await expect(button).toHaveAccessibleName(scenario.title)
+        await expect(callout.locator('p')).toHaveCount(1)
+        await expect(callout.locator('p')).toBeVisible()
+        await expectCalloutDisclosure(button, { direction: 'down', wrapped: scenario.wrapped })
+        await button.click()
+        await expect(button).toHaveAttribute('aria-expanded', 'false')
+        await expect(callout.locator('p')).toHaveCount(0)
+        await expectCalloutDisclosure(button, { direction: 'right', wrapped: scenario.wrapped })
+
+        await button.focus()
+        await page.keyboard.press('Enter')
+        await expect(button).toHaveAttribute('aria-expanded', 'true')
+        await expect(callout.locator('p')).toHaveCount(1)
+        await expectCalloutDisclosure(button, { direction: 'down', wrapped: scenario.wrapped })
+        await page.keyboard.press('Space')
+        await expect(button).toHaveAttribute('aria-expanded', 'false')
+        await expect(callout.locator('p')).toHaveCount(0)
+        await expectCalloutDisclosure(button, { direction: 'right', wrapped: scenario.wrapped })
+      }
+    })
+  }
+})
 
 test.describe('Practice Navigation (#57)', () => {
   test.skip(({ browserName }) => browserName !== 'chromium', 'Responsive geometry runs in Chromium')
@@ -376,59 +430,6 @@ test.describe('Practice Navigation (#57)', () => {
         await page.keyboard.press('Space')
         await expect(button).toHaveAttribute('aria-expanded', 'false')
         await expect(callout.getByText(body)).toHaveCount(0)
-      }
-    })
-  }
-
-  for (const theme of ['light', 'dark']) {
-    test(`keeps Lab callout disclosure aligned in ${theme} theme`, async ({ page }) => {
-      const wrappingTitle = 'Confirm that every endpoint and port matches the instructions before starting the Challenge'
-      const wrappingBody = 'Continue after checking the endpoints.'
-      const expanded = `${lab.data.lab.content}\n\n{% callout title="${wrappingTitle}" intent="success" icon="book" %}\n\n${wrappingBody}\n\n{% /callout %}`
-      await mockGraphQL(page, expanded)
-      await page.addInitScript((value) => localStorage.setItem('cryptography-learning-theme', value), theme)
-      await page.setViewportSize({ width: 390, height: 844 })
-      await page.goto('/practice/classical/affine')
-
-      await expect(page.locator('body')).toHaveClass(theme === 'dark' ? /bp6-dark/ : /^(?!.*bp6-dark)/)
-      const prose = page.locator('[data-markdown-root]')
-      await expect(prose.getByRole('heading', { name: 'Affine Cipher', exact: true })).toBeVisible()
-      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
-
-      for (const scenario of [
-        { title: 'Result saved', leadingIcon: 'tick', wrapped: false },
-        { title: wrappingTitle, leadingIcon: 'book', wrapped: true },
-      ]) {
-        const button = prose.getByRole('button', { name: scenario.title, exact: true })
-        const callout = button.locator('xpath=ancestor::*[contains(@class, "bp6-callout")][1]')
-        await expect(callout.getByRole('button')).toHaveCount(1)
-        await expect(button).toHaveAccessibleName(scenario.title)
-        await expect(button.locator(`[data-icon="${scenario.leadingIcon}"]`)).toHaveCount(0)
-        await expect(button).toHaveAttribute('aria-expanded', 'false')
-        await expect(callout.locator('p')).toHaveCount(0)
-        await expectLeadingCalloutIcon(callout, scenario.leadingIcon)
-        await expectCalloutDisclosure(button, { direction: 'right', wrapped: scenario.wrapped })
-
-        await button.click()
-        await expect(button).toHaveAttribute('aria-expanded', 'true')
-        await expect(button).toHaveAccessibleName(scenario.title)
-        await expect(callout.locator('p')).toHaveCount(1)
-        await expect(callout.locator('p')).toBeVisible()
-        await expectCalloutDisclosure(button, { direction: 'down', wrapped: scenario.wrapped })
-        await button.click()
-        await expect(button).toHaveAttribute('aria-expanded', 'false')
-        await expect(callout.locator('p')).toHaveCount(0)
-        await expectCalloutDisclosure(button, { direction: 'right', wrapped: scenario.wrapped })
-
-        await button.focus()
-        await page.keyboard.press('Enter')
-        await expect(button).toHaveAttribute('aria-expanded', 'true')
-        await expect(callout.locator('p')).toHaveCount(1)
-        await expectCalloutDisclosure(button, { direction: 'down', wrapped: scenario.wrapped })
-        await page.keyboard.press('Space')
-        await expect(button).toHaveAttribute('aria-expanded', 'false')
-        await expect(callout.locator('p')).toHaveCount(0)
-        await expectCalloutDisclosure(button, { direction: 'right', wrapped: scenario.wrapped })
       }
     })
   }

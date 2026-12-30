@@ -26,6 +26,10 @@ class TestWorkflowTest(unittest.TestCase):
              "backend/apps/web-server/src/serve.rs", "scripts/test_plan.py", "Dockerfile"],
             ["frontend/e2e/completion-records.spec.ts"],
             ["frontend/src/crypto_graph/index.test.ts", "Dockerfile"],
+            ["frontend/src/learning/LearningPage.tsx", "Dockerfile"],
+            ["frontend/src/terminal/Terminal.tsx"],
+            ["frontend/e2e/terminal.spec.ts"],
+            ["frontend/src/practice/markdown/Callout.tsx", "frontend/src/terminal/Terminal.tsx"],
         )
         with tempfile.TemporaryDirectory() as directory:
             plan_path = Path(directory) / "plan.json"
@@ -44,7 +48,9 @@ class TestWorkflowTest(unittest.TestCase):
                     self.assertCountEqual(grouped_ids, planned_ids)
                     self.assertEqual(len(grouped_ids), len(set(grouped_ids)))
                     image = groups["image"]
-                    image_browsers = set(planned_ids) & {"image_acceptance", "completion_acceptance"}
+                    image_browsers = set(planned_ids) & {
+                        "image_acceptance", "completion_acceptance", "image_terminal_clipboard_firefox",
+                    }
                     if image_browsers:
                         self.assertNotIn("frontend", groups)
                         self.assertTrue(image["browser"])
@@ -53,6 +59,19 @@ class TestWorkflowTest(unittest.TestCase):
                                 self.assertLess(image["checks"].index(guard), image["checks"].index(browser))
                         self.assertEqual(image["checks"], [identifier for identifier in planned_ids
                                                          if identifier not in {"tooling", "backend"}])
+                        groups_in_image = image["checks"]
+                        for browser_check in ("browser_callout_firefox", "browser_terminal"):
+                            if browser_check in planned_ids:
+                                for guard in ("frontend_lint", "frontend-tests"):
+                                    self.assertLess(image["checks"].index(guard), image["checks"].index(browser_check))
+                        self.assertEqual(
+                            image["firefox"],
+                            any(
+                                item.get("firefox", False)
+                                for item in plan["checks"]
+                                if item["id"] in groups_in_image
+                            ),
+                        )
                         units = next(item["argv"] for item in plan["checks"] if item["id"] == "frontend-tests")
                         if "frontend_install" in planned_ids:
                             self.assertEqual(units, ["npm", "test", "--", "--maxWorkers=1", "--passWithNoTests=false"])
@@ -70,9 +89,76 @@ class TestWorkflowTest(unittest.TestCase):
                         self.assertEqual(groups["tooling"]["checks"], ["tooling"])
                     if "backend" in planned_ids:
                         self.assertEqual(groups["backend"]["checks"], ["backend"])
+                    for name, entry in groups.items():
+                        self.assertEqual(
+                            entry.get("firefox"),
+                            any(
+                                item.get("firefox", False)
+                                for item in plan["checks"]
+                                if item["id"] in entry["checks"]
+                            ),
+                            name,
+                        )
         install_step = workflow.split("      - name: Run frontend install check once\n", 1)[1].split("      - name:", 1)[0]
         self.assertIn("if: ${{ matrix.has_install }}", install_step)
         self.assertIn('scripts/test_plan.py run --plan "$PLAN" --id frontend_install', install_step)
+
+    def test_push_groups_firefox_only_for_selected_firefox_checks(self):
+        workflow = (ROOT / ".github/workflows/build.yml").read_text()
+        grouping = textwrap.dedent(workflow.split("<<'PY'\n", 1)[1].split("\n          PY", 1)[0])
+
+        def groups_for(paths):
+            with tempfile.TemporaryDirectory() as directory:
+                plan_path = Path(directory) / "plan.json"
+                plan_path.write_text(json.dumps(test_plan.plan_paths(paths)))
+                result = subprocess.run([sys.executable, "-", str(plan_path)], input=grouping,
+                                        text=True, capture_output=True, check=False)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            outputs = dict(line.split("=", 1) for line in result.stdout.splitlines())
+            return {entry["group"]: entry for entry in json.loads(outputs["groups"])["include"]}
+
+        focused = (
+            (["frontend/src/practice/markdown/Callout.tsx"], "frontend", "browser_callout_firefox"),
+            (["frontend/src/terminal/Terminal.tsx"], "image", "image_terminal_clipboard_firefox"),
+            (["frontend/e2e/learning.spec.ts"], "image", "browser_callout_firefox"),
+            (["frontend/e2e/terminal.spec.ts"], "image", "image_terminal_clipboard_firefox"),
+        )
+        for paths, group_name, check_id in focused:
+            with self.subTest(paths=paths):
+                groups = groups_for(paths)
+                self.assertIn(group_name, groups)
+                self.assertTrue(groups[group_name]["firefox"])
+                self.assertTrue(groups[group_name]["browser"])
+                self.assertIn(check_id, groups[group_name]["checks"])
+                for name, entry in groups.items():
+                    if name != group_name:
+                        self.assertFalse(entry["firefox"], name)
+
+        unrelated = (
+            (["frontend/src/learning/LearningPage.tsx"], {"frontend": False}),
+            (["frontend/src/app/home/HomePage.tsx"], {"frontend": False}),
+            (["frontend/src/crypto_graph/index.test.ts"], {"frontend": False}),
+            (["frontend/e2e/home-layout.spec.ts"], {"frontend": False}),
+            (["backend/apps/web-server/src/serve.rs"], {"backend": False}),
+            (["Dockerfile"], {"image": False, "tooling": False}),
+        )
+        for paths, expected_groups in unrelated:
+            with self.subTest(paths=paths):
+                groups = groups_for(paths)
+                self.assertEqual(set(groups), set(expected_groups))
+                for name, expected_firefox in expected_groups.items():
+                    self.assertIs(groups[name]["firefox"], expected_firefox, name)
+
+        chromium_step = workflow.split(
+            "      - name: Install Chromium for browser checks\n", 1,
+        )[1].split("      - name:", 1)[0]
+        self.assertIn("if: ${{ matrix.browser }}", chromium_step)
+        self.assertIn("run: npx playwright install --with-deps chromium", chromium_step)
+        firefox_step = workflow.split(
+            "      - name: Install Firefox for selected Firefox checks\n", 1,
+        )[1].split("      - name:", 1)[0]
+        self.assertIn("if: ${{ matrix.browser && matrix.firefox }}", firefox_step)
+        self.assertIn("run: npx playwright install --with-deps firefox", firefox_step)
 
     def test_nightly_frontend_runs_the_shared_lint_command(self):
         workflow = (ROOT / ".github/workflows/nightly.yml").read_text()
@@ -107,8 +193,14 @@ class TestWorkflowTest(unittest.TestCase):
         self.assertIn('matrix: ${{ fromJSON(needs.plan.outputs.groups) }}', workflow)
         self.assertIn("name: Selected ${{ matrix.group }} checks", workflow)
         self.assertNotIn("matrix.id", workflow)
-        self.assertIn('identifier in {"image_smoke", "image_acceptance", "completion_acceptance"}', workflow)
-        self.assertIn('entry["browser"] |= identifier in {"image_acceptance", "completion_acceptance", "demo_browser"}', workflow)
+        self.assertIn('image_browser_ids = {"image_acceptance", "completion_acceptance", "image_terminal_clipboard_firefox"}', workflow)
+        self.assertIn('elif identifier in {"image_smoke"} | image_browser_ids:', workflow)
+        self.assertIn('entry["browser"] |= identifier in image_browser_ids | {"demo_browser"} or "browser" in identifier', workflow)
+        self.assertIn('entry["firefox"] |= bool(check.get("firefox", False))', workflow)
+        self.assertIn("Install Firefox for selected Firefox checks", workflow)
+        self.assertIn("if: ${{ matrix.browser && matrix.firefox }}", workflow)
+        self.assertIn("npx playwright install --with-deps firefox", workflow)
+        self.assertIn("npx playwright install --with-deps chromium", workflow)
         self.assertIn("if: ${{ matrix.group == 'frontend' || matrix.browser }}", workflow)
         self.assertIn("if: ${{ !matrix.has_install && (matrix.browser || matrix.group == 'frontend') }}", workflow)
         self.assertNotIn('or group == "image"', workflow)
@@ -144,6 +236,8 @@ class TestWorkflowTest(unittest.TestCase):
                 self.assertIn(required, workflow)
         self.assertNotIn("github.event.repository.default_branch", workflow)
         self.assertNotIn("web-tier.spec.ts", workflow)
+        self.assertGreaterEqual(workflow.count("npx playwright install --with-deps chromium firefox webkit"), 2)
+        self.assertIn("./acceptance/run.sh cryptography-learning-web-tier:nightly --mode release", workflow)
 
     def test_completion_harness_requires_one_executed_browser_case(self):
         harness = (ROOT / "acceptance/completion/run.sh").read_text()
@@ -200,6 +294,15 @@ class TestWorkflowTest(unittest.TestCase):
                                      ([] if skip_install == "1" else ["install"]) +
                                      ["playwright test --project=chromium e2e/completion-records.spec.ts --reporter=json"])
                     self.assertEqual((temp / "playwright-results.json").read_text(), "{}\n")
+
+    def test_served_image_acceptance_keeps_defaults_and_supports_focused_firefox(self):
+        harness = (ROOT / "acceptance/run.sh").read_text()
+        self.assertIn('if [[ "$MODE" == pr ]]; then BROWSERS=(chromium); else BROWSERS=(chromium firefox webkit); fi', harness)
+        self.assertIn('if [[ -n "${ACCEPTANCE_BROWSERS:-}" ]]; then', harness)
+        self.assertIn('read -r -a BROWSERS <<<"$ACCEPTANCE_BROWSERS"', harness)
+        self.assertIn('ACCEPTANCE_PLAYWRIGHT_SPEC', harness)
+        self.assertIn('ACCEPTANCE_PLAYWRIGHT_GREP', harness)
+        self.assertIn('npx playwright test --project="$browser" "${PLAYWRIGHT_FOCUS[@]}"', harness)
 
     def test_push_workflow_caches_dependencies_and_bounds_required_jobs(self):
         workflow = (ROOT / ".github/workflows/build.yml").read_text()

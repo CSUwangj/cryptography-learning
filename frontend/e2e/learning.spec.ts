@@ -177,8 +177,7 @@ const measureCalloutDisclosure = async (button: Locator) => button.evaluate((ele
   const lineRects = Array.from(range.getClientRects())
     .filter((rect) => rect.width > 0.5 && rect.height > 0.5)
     .sort((first, second) => first.top - second.top)
-  const firstLine = lineRects[0]
-  const firstLineCenterY = firstLine ? (firstLine.top + firstLine.bottom) / 2 : titleRect.top + lineHeight / 2
+  const firstLineBoxCenterY = titleRect.top + lineHeight / 2
   const pathLength = path.getTotalLength()
   const points = Array.from({ length: 96 }, (_, index) => path.getPointAtLength(pathLength * index / 95))
   const xs = points.map((point) => point.x)
@@ -220,7 +219,7 @@ const measureCalloutDisclosure = async (button: Locator) => button.evaluate((ele
     lineCount: new Set(lineRects.map((rect) => Math.round(rect.top))).size,
     lineHeight,
     titleHeight: titleRect.height,
-    firstLineCenterY,
+    firstLineBoxCenterY,
     titleBlockCenterY: (titleRect.top + titleRect.bottom) / 2,
     chevronCenterY: (svgRect.top + svgRect.bottom) / 2,
     iconCenterY: (iconRect.top + iconRect.bottom) / 2,
@@ -259,8 +258,8 @@ const expectCalloutDisclosure = async (
   expect(disclosure.withinCallout).toBe(true)
   expect(disclosure.glyphColor).toBe(disclosure.titleColor)
   expect(disclosure.buttonColor).toBe(disclosure.titleColor)
-  expect(Math.abs(disclosure.chevronCenterY - disclosure.firstLineCenterY)).toBeLessThanOrEqual(1.5)
-  expect(Math.abs(disclosure.iconCenterY - disclosure.firstLineCenterY)).toBeLessThanOrEqual(1.5)
+  expect(Math.abs(disclosure.chevronCenterY - disclosure.firstLineBoxCenterY)).toBeLessThanOrEqual(1.5)
+  expect(Math.abs(disclosure.iconCenterY - disclosure.firstLineBoxCenterY)).toBeLessThanOrEqual(1.5)
   expect(disclosure.iconLeft).toBeGreaterThanOrEqual(disclosure.titleRight - 0.5)
   expect(disclosure.iconLeft).toBeGreaterThanOrEqual(disclosure.buttonLeft - 0.5)
   expect(disclosure.iconRight).toBeLessThanOrEqual(disclosure.buttonRight + 0.5)

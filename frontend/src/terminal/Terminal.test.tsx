@@ -314,22 +314,45 @@ const pressCopyShortcut = (handlerIndex = 0) => {
 
 function dispatchNativeCopy(
   term: InstanceType<typeof MockTerminal>,
-  { seed = '', missing = false, invalid = false, readOnly = false } = {},
+  {
+    seed = '',
+    missing = false,
+    invalid = false,
+    readOnly = false,
+    freshTypes = false,
+    setDataError,
+    onEvent,
+  }: {
+    seed?: string
+    missing?: boolean
+    invalid?: boolean
+    readOnly?: boolean
+    freshTypes?: boolean
+    setDataError?: DOMException
+    onEvent?: (event: Event) => void
+  } = {},
 ) {
   let text = seed
+  let types: readonly string[] = Object.freeze(seed ? ['text/plain'] : [])
   const clipboardData = {
-    types: Object.freeze(seed ? ['text/plain'] : []),
+    get types(): readonly string[] {
+      return freshTypes ? Object.freeze(seed ? ['text/plain'] : []) : types
+    },
     getData: () => text,
     setData: (type: string, value: string) => {
+      if (setDataError) {
+        throw setDataError
+      }
       if (!readOnly) {
         text = invalid ? 'unexpected payload' : value
-        clipboardData.types = Object.freeze([type])
+        types = Object.freeze([type])
       }
     },
   }
   const event = new Event('copy', { bubbles: true, cancelable: true })
   Object.defineProperty(event, 'clipboardData', { value: missing ? null : clipboardData })
   term.textarea.dispatchEvent(event)
+  onEvent?.(event)
   return text
 }
 
@@ -580,6 +603,67 @@ describe('Terminal module (#17)', () => {
     expect(screen.getAllByRole('alert')).toEqual([failure])
     expect(MockWebSocket.instances[0].send).not.toHaveBeenCalled()
   })
+
+  it('shows native copy feedback for matching writable payloads with fresh types arrays', () => {
+    setExecCommand(() => false)
+    render(<Terminal host="127.0.0.1" port={19020} />)
+    const term = terminalInstances[0]
+    term.focus()
+    term.setSelection('selected')
+    pressCopyShortcut()
+    const failure = screen.getByRole('alert')
+    expect(failure).toHaveTextContent(copyFailureHint)
+
+    act(() => expect(dispatchNativeCopy(term, {
+      seed: 'selected', freshTypes: true,
+    })).toBe('selected'))
+    expect(screen.getByRole('alert')).toHaveTextContent(copySuccessHint)
+    expect(failure).not.toBeInTheDocument()
+    expect(MockWebSocket.instances[0].send).not.toHaveBeenCalled()
+  })
+
+  it('keeps the same failure when matching read-only payloads have fresh types arrays', () => {
+    setExecCommand(() => false)
+    render(<Terminal host="127.0.0.1" port={19020} />)
+    const term = terminalInstances[0]
+    term.focus()
+    term.setSelection('selected')
+    pressCopyShortcut()
+    const failure = screen.getByRole('alert')
+    expect(failure).toHaveTextContent(copyFailureHint)
+
+    act(() => expect(dispatchNativeCopy(term, {
+      seed: 'selected', readOnly: true, freshTypes: true,
+    })).toBe('selected'))
+    expect(screen.getAllByRole('alert')).toEqual([failure])
+    expect(MockWebSocket.instances[0].send).not.toHaveBeenCalled()
+  })
+
+  it.each([false, true])(
+    'keeps the same failure and cancels copy when a matching read-only payload rejects setData (fresh types: %s)',
+    (freshTypes) => {
+      setExecCommand(() => false)
+      render(<Terminal host="127.0.0.1" port={19020} />)
+      const term = terminalInstances[0]
+      term.focus()
+      term.setSelection('selected')
+      pressCopyShortcut()
+      const failure = screen.getByRole('alert')
+      expect(failure).toHaveTextContent(copyFailureHint)
+
+      let defaultPrevented: boolean | undefined
+      act(() => expect(dispatchNativeCopy(term, {
+        seed: 'selected',
+        readOnly: true,
+        freshTypes,
+        setDataError: new DOMException('Modifications are not allowed for this document', 'NoModificationAllowedError'),
+        onEvent: (event) => { defaultPrevented = event.defaultPrevented },
+      })).toBe('selected'))
+      expect(defaultPrevented).toBe(true)
+      expect(screen.getAllByRole('alert')).toEqual([failure])
+      expect(MockWebSocket.instances[0].send).not.toHaveBeenCalled()
+    },
+  )
 
   it('uses only the keyboard result even when the command writes to a copy event', () => {
     render(<Terminal host="127.0.0.1" port={19020} />)

@@ -43,7 +43,7 @@ declare global {
     __terminalKeydowns?: RecordedKeydown[]
     __terminalContextMenuCanceled?: boolean
     __terminalDispatchCopy?: (mode: 'empty' | 'seeded' | 'matching' | 'unattributed' | 'invalid' | 'missing') => CopyEventEvidence
-    __terminalReadOnlyCopy?: CopyEventEvidence & { trustedPaste: boolean, sharedData: boolean, afterCanary: string }
+    __terminalReadOnlyCopy?: ReadOnlyCopyEvidence
     __terminalStackFrames?: Array<{
       age: number | null
       olderText: number[]
@@ -62,6 +62,14 @@ type CopyEventEvidence = {
   before: string | null
   after: string | null
   defaultPrevented: boolean
+  sharedData: boolean
+}
+
+type ReadOnlyCopyEvidence = CopyEventEvidence & {
+  trustedPaste: boolean
+  afterCanary: string
+  setDataError: string | null
+  xtermWrite: { format: string, value: string, error: string | null } | null
 }
 
 type ToastMotionEvidence = {
@@ -462,9 +470,22 @@ async function installTerminalCopyProbe(page: Page) {
         data!.setData = (type) => setData(type, 'invalid')
       }
       const before = data?.getData('text/plain') ?? null
-      const event = new ClipboardEvent('copy', { bubbles: true, cancelable: true, clipboardData: data })
-      target.dispatchEvent(event)
-      return { mode, before, after: data?.getData('text/plain') ?? null, defaultPrevented: event.defaultPrevented }
+      let observed: string | null = null
+      let sharedData = false
+      const observer = (event: Event) => {
+        const clipboard = (event as ClipboardEvent).clipboardData ?? null
+        sharedData = clipboard === data
+        observed = clipboard?.getData('text/plain') ?? null
+      }
+      document.addEventListener('copy', observer, { once: true })
+      const event = new ClipboardEvent('copy', { bubbles: true, cancelable: true })
+      Object.defineProperty(event, 'clipboardData', { value: data })
+      try {
+        target.dispatchEvent(event)
+      } finally {
+        document.removeEventListener('copy', observer)
+      }
+      return { mode, before, after: observed, defaultPrevented: event.defaultPrevented, sharedData }
     }
   })
 }
@@ -928,7 +949,7 @@ test.describe('Terminal browser acceptance (#17)', () => {
     }
   })
 
-  test('G172 native copy uses the exact real xterm write and never overrides a keyboard copy result', async ({ page }, testInfo) => {
+  test('native copy uses the exact real xterm write and never overrides a keyboard copy result (#172)', async ({ page }, testInfo) => {
     const fixture = await startFixture()
     try {
       await openHarness(page, fixture.url)
@@ -951,9 +972,18 @@ test.describe('Terminal browser acceptance (#17)', () => {
       await expect(toast).toHaveCount(0)
       const rightClickExecCalls = await page.evaluate(() => window.__terminalExecCommandCalls)
       expect(rightClickExecCalls).toBe(0)
+      const selectionAfterRightClick = await page.locator('.xterm-selection > div').count()
+      const reselectedAfterRightClick = selectionAfterRightClick === 0
+      if (reselectedAfterRightClick) {
+        await selectTerminalColumns(page, 'body', 0, 17)
+      }
+      await expect(page.locator('.xterm-selection > div').first()).toBeVisible()
+      await expect(page.locator('.xterm-helper-textarea')).toBeFocused()
 
       const empty = await page.evaluate(() => window.__terminalDispatchCopy!('empty'))
-      expect(empty).toEqual({ mode: 'empty', before: '', after: 'BROWSER-CHALLENGE', defaultPrevented: true })
+      expect(empty).toEqual({
+        mode: 'empty', before: '', after: 'BROWSER-CHALLENGE', defaultPrevented: true, sharedData: true,
+      })
       await expect(hint).toHaveText(copySuccessHint)
       const seeded = await page.evaluate(() => window.__terminalDispatchCopy!('seeded'))
       expect(seeded).toEqual({ ...empty, mode: 'seeded', before: 'old' })
@@ -997,8 +1027,8 @@ test.describe('Terminal browser acceptance (#17)', () => {
       const outbound = (await getHarness(page)).outbound
       expect(outbound).toEqual([])
       const evidence = {
-        mechanism: 'controlled ClipboardEvent with real xterm listener; headless Chromium does not exercise native menu UI or OS clipboard here',
-        rightClickCanceled, rightClickExecCalls, empty, seeded, invalid, outbound, ...observations,
+        mechanism: 'controlled ClipboardEvent with real xterm listener; clipboardData observed during delivery; headless browsers do not exercise native menu UI or OS clipboard here',
+        rightClickCanceled, rightClickExecCalls, reselectedAfterRightClick, empty, seeded, invalid, outbound, ...observations,
       }
       await testInfo.attach('g172-native-copy.json', { body: JSON.stringify(evidence), contentType: 'application/json' })
       console.log(`[#172 native copy] ${JSON.stringify(evidence)}`)
@@ -1007,7 +1037,7 @@ test.describe('Terminal browser acceptance (#17)', () => {
     }
   })
 
-  test('G172 a matching read-only payload preserves failure, but a writable one replaces it', async ({ page }, testInfo) => {
+  test('a matching read-only payload preserves failure, but a writable one replaces it (#172)', async ({ page }, testInfo) => {
     const fixture = await startFixture()
     try {
       await openHarness(page, fixture.url)
@@ -1029,21 +1059,74 @@ test.describe('Terminal browser acceptance (#17)', () => {
           paste.stopImmediatePropagation()
           const data = paste.clipboardData!
           const before = data.getData('text/plain')
-          data.setData('text/plain', 'read-only check')
+          let setDataError: string | null = null
+          try {
+            data.setData('text/plain', 'read-only check')
+          } catch (error) {
+            setDataError = error instanceof DOMException ? error.name : String(error)
+          }
           const afterCanary = data.getData('text/plain')
-          const copy = new ClipboardEvent('copy', { clipboardData: data, bubbles: true, cancelable: true })
-          document.activeElement!.dispatchEvent(copy)
+          const xtermWrites: Array<{ format: string, value: string, error: string | null }> = []
+          const originalSetData = data.setData
+          const originalDescriptor = Object.getOwnPropertyDescriptor(data, 'setData')
+          Object.defineProperty(data, 'setData', {
+            configurable: true,
+            writable: true,
+            value: function (this: DataTransfer, format: string, value: string) {
+              try {
+                originalSetData.call(this, format, value)
+                xtermWrites.push({ format, value, error: null })
+              } catch (error) {
+                xtermWrites.push({ format, value, error: error instanceof DOMException ? error.name : String(error) })
+                throw error
+              }
+            },
+          })
+          let observed: string | null = null
+          let sharedData = false
+          const observer = (event: Event) => {
+            const clipboard = (event as ClipboardEvent).clipboardData ?? null
+            sharedData = clipboard === data
+            observed = clipboard?.getData('text/plain') ?? null
+          }
+          document.addEventListener('copy', observer, { once: true })
+          const copy = new ClipboardEvent('copy', { bubbles: true, cancelable: true })
+          Object.defineProperty(copy, 'clipboardData', { value: data })
+          try {
+            document.activeElement!.dispatchEvent(copy)
+          } finally {
+            document.removeEventListener('copy', observer)
+            if (originalDescriptor) {
+              Object.defineProperty(data, 'setData', originalDescriptor)
+            } else {
+              Reflect.deleteProperty(data, 'setData')
+            }
+          }
           window.__terminalReadOnlyCopy = {
-            mode: 'read-only paste data', before, afterCanary, after: data.getData('text/plain'),
-            defaultPrevented: copy.defaultPrevented, trustedPaste: paste.isTrusted, sharedData: data === copy.clipboardData,
+            mode: 'read-only paste data', before, afterCanary, after: observed,
+            defaultPrevented: copy.defaultPrevented, trustedPaste: paste.isTrusted, sharedData,
+            setDataError, xtermWrite: xtermWrites[0] ?? null,
           }
         }, { capture: true, once: true })
       })
       await page.keyboard.press(`${process.platform === 'darwin' ? 'Meta' : 'Control'}+v`)
-      const readOnly = await page.evaluate(() => window.__terminalReadOnlyCopy)
+      await page.waitForFunction(() => window.__terminalReadOnlyCopy !== undefined)
+      const readOnly = await page.evaluate(() => window.__terminalReadOnlyCopy!)
+      expect([null, 'NoModificationAllowedError']).toContain(readOnly.setDataError)
       expect(readOnly).toEqual({
-        mode: 'read-only paste data', before: 'BROWSER-CHALLENGE', afterCanary: 'BROWSER-CHALLENGE', after: 'BROWSER-CHALLENGE',
-        defaultPrevented: true, trustedPaste: true, sharedData: true,
+        mode: 'read-only paste data',
+        before: 'BROWSER-CHALLENGE',
+        afterCanary: 'BROWSER-CHALLENGE',
+        after: 'BROWSER-CHALLENGE',
+        defaultPrevented: true,
+        trustedPaste: true,
+        sharedData: true,
+        setDataError: readOnly.setDataError,
+        xtermWrite: {
+          format: 'text/plain',
+          value: 'BROWSER-CHALLENGE',
+          error: readOnly.setDataError,
+        },
       })
       const failurePreserved = await failure.evaluate((element) => element.isConnected)
       expect(failurePreserved).toBe(true)
@@ -1051,7 +1134,10 @@ test.describe('Terminal browser acceptance (#17)', () => {
       expect(await failure.evaluate((element) => element.parentElement!.getAnimations().length)).toBe(0)
 
       const matching = await page.evaluate(() => window.__terminalDispatchCopy!('matching'))
-      expect(matching).toEqual({ mode: 'matching', before: 'BROWSER-CHALLENGE', after: 'BROWSER-CHALLENGE', defaultPrevented: true })
+      expect(matching).toEqual({
+        mode: 'matching', before: 'BROWSER-CHALLENGE', after: 'BROWSER-CHALLENGE',
+        defaultPrevented: true, sharedData: true,
+      })
       await expect(toast.getByRole('alert')).toHaveText(copySuccessHint)
       expect(await failure.evaluate((element) => element.isConnected)).toBe(false)
       const outbound = (await getHarness(page)).outbound
@@ -1067,7 +1153,7 @@ test.describe('Terminal browser acceptance (#17)', () => {
   })
 
   for (const platform of ['Linux x86_64', 'MacIntel']) {
-    test(`G172 app copy shortcuts on controlled ${platform}`, async ({ page }, testInfo) => {
+    test(`app copy shortcuts on controlled ${platform} (#172)`, async ({ page, browserName }, testInfo) => {
       const fixture = await startFixture()
       try {
         await page.addInitScript((value) => Object.defineProperty(navigator, 'platform', { value }), platform)
@@ -1099,7 +1185,15 @@ test.describe('Terminal browser acceptance (#17)', () => {
         await page.evaluate(() => Reflect.deleteProperty(document, 'execCommand'))
         const copyKey = mac ? 'Meta+c' : 'Control+Insert'
         await page.keyboard.press(copyKey)
-        await expect(hint).toHaveText(copySuccessHint)
+        const webkitMac = mac && browserName === 'webkit'
+        if (webkitMac) {
+          // Spoofed MacIntel makes WebKit's native execCommand return false while xterm
+          // still writes clipboardData; #172 treats explicit false as the failure outcome.
+          await expect(hint).toHaveText(copyFailureHint)
+          expect(await selectedRow.boundingBox()).toEqual(selectionAfterFailure)
+        } else {
+          await expect(hint).toHaveText(copySuccessHint)
+        }
         const pastedText = await pasteIntoPlainTextField(page)
         expect(pastedText).toBe('BROWSER-CHALLENGE')
         await clearTerminalSelection(page, 'body')
@@ -1112,7 +1206,7 @@ test.describe('Terminal browser acceptance (#17)', () => {
         expect(outbound).toEqual([])
         const evidence = {
           platform, copyKey, pastedText, outbound, failureClasses, selectionAfterFailure, metaFailureObserved,
-          absentSelectionToasts: await toast.count(),
+          nativeCopyOutcome: webkitMac ? 'explicit-false' : 'success', absentSelectionToasts: await toast.count(),
         }
         await testInfo.attach('g172-shortcuts.json', { body: JSON.stringify(evidence), contentType: 'application/json' })
         console.log(`[#172 shortcuts] ${JSON.stringify(evidence)}`)
@@ -1122,7 +1216,7 @@ test.describe('Terminal browser acceptance (#17)', () => {
     })
   }
 
-  test('G172 copy toasts enter on success, recopy and failure with no exit and a mount-based deadline', async ({ page }, testInfo) => {
+  test('copy toasts enter on success, recopy and failure with no exit and a mount-based deadline (#172)', async ({ page }, testInfo) => {
     const fixture = await startFixture()
     try {
       await openHarness(page, fixture.url)
@@ -1167,7 +1261,7 @@ test.describe('Terminal browser acceptance (#17)', () => {
     }
   })
 
-  test('G172 reduced motion starts copy feedback settled and preserves the mount-based deadline', async ({ page }, testInfo) => {
+  test('reduced motion starts copy feedback settled and preserves the mount-based deadline (#172)', async ({ page }, testInfo) => {
     const fixture = await startFixture()
     try {
       await page.emulateMedia({ reducedMotion: 'reduce' })
@@ -2702,7 +2796,7 @@ test.describe('Terminal browser acceptance (#17)', () => {
     }
   })
 
-  test('G172 a settled sibling stays readable and keeps its deadline when a new toast enters', async ({ page }, testInfo) => {
+  test('a settled sibling stays readable and keeps its deadline when a new toast enters (#172)', async ({ page }, testInfo) => {
     const fixtures = await Promise.all([startFixture(), startFixture()])
     try {
       await mockPracticeTerminalGraphQL(page, ...fixtures.map((fixture) => fixture.url))
@@ -2719,6 +2813,8 @@ test.describe('Terminal browser acceptance (#17)', () => {
       const a = toast.filter({ hasText: copySuccessHint })
       const b = toast.filter({ hasText: copyFailureHint })
       for (const selector of [first, second]) {
+        // xterm pauses rendering for offscreen screens; bring each card into view before reading rows.
+        await page.locator(`${selector} .xterm-screen`).scrollIntoViewIfNeeded()
         await expect(page.locator(`${selector} .xterm-rows`)).toContainText('BROWSER-CHALLENGE ready')
       }
       await watchToastMotion(page)

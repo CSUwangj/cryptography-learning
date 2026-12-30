@@ -265,7 +265,7 @@ class TestPlanTest(unittest.TestCase):
         checks = {item["id"]: item["argv"] for item in plan["checks"]}
         self.assertEqual(
             {
-                "browser_home-layout", "browser_learning", "image_acceptance",
+                "browser_home-layout", "browser_learning", "browser_callout_firefox", "image_acceptance",
                 "browser_aes-cipher-demo", "browser_visualizers", "browser_parallel_regressions",
                 "frontend-tests", "frontend_lint",
             },
@@ -309,6 +309,103 @@ class TestPlanTest(unittest.TestCase):
             "frontend/demos/main.tsx",
         ])["checks"]}
         self.assertIn("browser_sliding-window", demo_entry)
+
+    def test_lesson_step_routing_selects_overlay_browser_regression(self):
+        for path in (
+            "frontend/src/learning/LearningPage.tsx",
+            "frontend/src/lesson_runtime/browser.ts",
+        ):
+            with self.subTest(path=path):
+                checks = {item["id"]: item for item in test_plan.plan_paths([path])["checks"]}
+                self.assertEqual(checks["browser_overlay"]["cwd"], "frontend")
+                self.assertEqual(checks["browser_overlay"]["argv"], [
+                    "npx", "playwright", "test", "--project=chromium", "e2e/overlay.spec.ts",
+                ])
+                self.assertTrue(any("Lesson Step routing" in reason for reason in checks["browser_overlay"]["reasons"]))
+                self.assertTrue({"frontend-tests", "frontend_lint", "frontend_typecheck"} <= set(checks))
+                self.assertFalse(any(
+                    item.get("firefox") or "--project=firefox" in item["argv"]
+                    for item in checks.values()
+                ))
+
+    def test_shared_callout_paths_select_focused_firefox_vite_cases(self):
+        grep = "renders shared callout disclosure in Lesson prose|keeps Lab callout disclosure aligned"
+        for path in (
+            "frontend/src/practice/markdown/Callout.tsx",
+            "frontend/e2e/learning.spec.ts",
+            "frontend/e2e/practice-navigation.spec.ts",
+        ):
+            with self.subTest(path=path):
+                checks = {item["id"]: item for item in test_plan.plan_paths([path])["checks"]}
+                check = checks["browser_callout_firefox"]
+                self.assertEqual(check["cwd"], "frontend")
+                self.assertEqual(check["argv"], [
+                    "npx", "playwright", "test", "--project=firefox",
+                    "e2e/learning.spec.ts", "e2e/practice-navigation.spec.ts",
+                    "--grep", grep,
+                ])
+                self.assertIs(check.get("firefox"), True)
+                self.assertTrue(any("callout" in reason.lower() for reason in check["reasons"]))
+                self.assertEqual(
+                    {item["id"] for item in checks.values() if item.get("firefox")},
+                    {"browser_callout_firefox"},
+                )
+        learning = {item["id"] for item in test_plan.plan_paths(["frontend/e2e/learning.spec.ts"])["checks"]}
+        self.assertTrue({"browser_learning", "browser_parallel_regressions", "image_acceptance", "browser_callout_firefox"} <= learning)
+        practice = {item["id"] for item in test_plan.plan_paths(["frontend/e2e/practice-navigation.spec.ts"])["checks"]}
+        self.assertTrue({"browser_practice-navigation", "browser_callout_firefox"} <= practice)
+        callout = {item["id"] for item in test_plan.plan_paths(["frontend/src/practice/markdown/Callout.tsx"])["checks"]}
+        self.assertTrue({"frontend-tests", "frontend_lint", "frontend_typecheck", "browser_callout_firefox"} <= callout)
+
+    def test_terminal_clipboard_paths_select_focused_firefox_served_image_cases(self):
+        grep = "native copy uses the exact real xterm write|a matching read-only payload preserves failure"
+        env = {
+            "ACCEPTANCE_BROWSERS": "firefox",
+            "ACCEPTANCE_PLAYWRIGHT_SPEC": "e2e/terminal.spec.ts",
+            "ACCEPTANCE_PLAYWRIGHT_GREP": grep,
+        }
+        for path in ("frontend/src/terminal/Terminal.tsx", "frontend/e2e/terminal.spec.ts"):
+            with self.subTest(path=path):
+                checks = {item["id"]: item for item in test_plan.plan_paths([path])["checks"]}
+                check = checks["image_terminal_clipboard_firefox"]
+                self.assertEqual(check["cwd"], ".")
+                self.assertEqual(check["argv"], [
+                    "./acceptance/run.sh", "cryptography-learning-web-tier:ci", "--mode", "pr",
+                ])
+                self.assertEqual(check["env"], env)
+                self.assertIs(check.get("firefox"), True)
+                self.assertIs(check.get("heavyweight"), True)
+                self.assertTrue(any(
+                    "terminal clipboard" in reason.lower() or "#172" in reason
+                    for reason in check["reasons"]
+                ))
+                self.assertEqual(
+                    {item["id"] for item in checks.values() if item.get("firefox")},
+                    {"image_terminal_clipboard_firefox"},
+                )
+        terminal = {item["id"]: item for item in test_plan.plan_paths(["frontend/e2e/terminal.spec.ts"])["checks"]}
+        self.assertIn("browser_terminal", terminal)
+        self.assertEqual(terminal["browser_terminal"]["argv"], [
+            "npx", "playwright", "test", "--project=chromium", "e2e/terminal.spec.ts",
+        ])
+        source = {item["id"] for item in test_plan.plan_paths(["frontend/src/terminal/Terminal.tsx"])["checks"]}
+        self.assertTrue({"frontend-tests", "frontend_lint", "frontend_typecheck", "image_terminal_clipboard_firefox"} <= source)
+
+    def test_unrelated_paths_do_not_select_firefox_checks(self):
+        for path in (
+            "frontend/src/practice/PracticePage.tsx",
+            "frontend/e2e/home-layout.spec.ts",
+            "frontend/src/terminal/Terminal.test.tsx",
+            "backend/apps/web-server/src/serve.rs",
+        ):
+            with self.subTest(path=path):
+                checks = test_plan.plan_paths([path])["checks"]
+                self.assertFalse(any(
+                    item.get("firefox", False)
+                    or "--project=firefox" in item["argv"]
+                    or "ACCEPTANCE_BROWSERS" in item.get("env", {})
+                    for item in checks
+                ))
 
     def test_local_browser_ownership_selects_real_endpoint_regression(self):
         for path in ("frontend/playwright.config.ts", "frontend/scripts/playwright-server.mjs"):

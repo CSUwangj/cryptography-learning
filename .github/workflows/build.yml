@@ -31,21 +31,23 @@ jobs:
           from pathlib import Path
 
           plan = json.loads(Path(sys.argv[1]).read_text())
-          image_browser = any(check["id"] in {"image_acceptance", "completion_acceptance"} for check in plan["checks"])
+          image_browser_ids = {"image_acceptance", "completion_acceptance", "image_terminal_clipboard_firefox"}
+          image_browser = any(check["id"] in image_browser_ids for check in plan["checks"])
           groups = {}
           for check in plan["checks"]:
               identifier = check["id"]
               if identifier == "tooling":
                   group = "tooling"
-              elif identifier in {"image_smoke", "image_acceptance", "completion_acceptance"}:
+              elif identifier in {"image_smoke"} | image_browser_ids:
                   group = "image"
               elif identifier.startswith(("backend", "relay")) or identifier == "claims":
                   group = "backend"
               else:
                   group = "image" if image_browser else "frontend"
-              entry = groups.setdefault(group, {"group": group, "checks": [], "browser": False, "has_install": False})
+              entry = groups.setdefault(group, {"group": group, "checks": [], "browser": False, "firefox": False, "has_install": False})
               entry["checks"].append(identifier)
-              entry["browser"] |= identifier in {"image_acceptance", "completion_acceptance", "demo_browser"} or "browser" in identifier
+              entry["browser"] |= identifier in image_browser_ids | {"demo_browser"} or "browser" in identifier
+              entry["firefox"] |= bool(check.get("firefox", False))
               entry["has_install"] |= identifier == "frontend_install"
 
           print("groups=" + json.dumps({"include": list(groups.values())}, separators=(",", ":")))
@@ -98,6 +100,10 @@ jobs:
         if: ${{ matrix.browser }}
         working-directory: frontend
         run: npx playwright install --with-deps chromium
+      - name: Install Firefox for selected Firefox checks
+        if: ${{ matrix.browser && matrix.firefox }}
+        working-directory: frontend
+        run: npx playwright install --with-deps firefox
       - uses: docker/setup-buildx-action@v4
         if: ${{ matrix.group == 'image' }}
       - uses: actions/cache@v5

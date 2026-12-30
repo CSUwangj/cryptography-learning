@@ -13,11 +13,17 @@ import sys
 import local_check
 
 ROOT = Path(__file__).resolve().parents[1]
+CALLOUT_FIREFOX_GREP = "renders shared callout disclosure in Lesson prose|keeps Lab callout disclosure aligned"
+TERMINAL_CLIPBOARD_GREP = "native copy uses the exact real xterm write|a matching read-only payload preserves failure"
 
-def check(identifier, cwd, argv, reason):
+def check(identifier, cwd, argv, reason, *, env=None, firefox=False):
     item = {"id": identifier, "cwd": cwd, "argv": argv, "reasons": [reason]}
     if identifier == "frontend_build":
         item["env"] = {"VITE_FEEDBACK_URL": "https://github.com/CSUAuroraLab/ISSUE-COLLECTOR/issues/new/choose"}
+    if env:
+        item.setdefault("env", {}).update(env)
+    if firefox:
+        item["firefox"] = True
     return item
 
 
@@ -47,10 +53,10 @@ def plan_paths(paths, repo=ROOT):
     repo = Path(repo).resolve()
     checks = {}
 
-    def add(identifier, cwd, argv, reason):
+    def add(identifier, cwd, argv, reason, *, env=None, firefox=False):
         browser_check = identifier == "demo_browser" or identifier.startswith("browser_")
         if browser_check:
-            signature = (cwd, tuple(argv), tuple(sorted(check(identifier, cwd, argv, reason).get("env", {}).items())))
+            signature = (cwd, tuple(argv), tuple(sorted(check(identifier, cwd, argv, reason, env=env, firefox=firefox).get("env", {}).items())))
             for existing_id, existing in checks.items():
                 existing_signature = (
                     existing["cwd"],
@@ -61,10 +67,12 @@ def plan_paths(paths, repo=ROOT):
                     if existing_signature == signature:
                         if reason not in existing["reasons"]:
                             existing["reasons"].append(reason)
+                        if firefox:
+                            existing["firefox"] = True
                         return
         item = checks.get(identifier)
         if item is None:
-            item = checks[identifier] = check(identifier, cwd, argv, reason)
+            item = checks[identifier] = check(identifier, cwd, argv, reason, env=env, firefox=firefox)
         elif identifier == "frontend-tests":
             current, added = item["argv"][5:], argv[5:]
             if current and added:
@@ -73,6 +81,8 @@ def plan_paths(paths, repo=ROOT):
                 pass
             else:
                 item["argv"] = argv
+        elif firefox:
+            item["firefox"] = True
         if reason not in item["reasons"]:
             item["reasons"].append(reason)
 
@@ -86,6 +96,30 @@ def plan_paths(paths, repo=ROOT):
             ".",
             ["./acceptance/run.sh", "cryptography-learning-web-tier:ci", "--mode", mode],
             reason,
+        )
+
+    def callout_firefox(reason):
+        add(
+            "browser_callout_firefox", "frontend",
+            [
+                "npx", "playwright", "test", "--project=firefox",
+                "e2e/learning.spec.ts", "e2e/practice-navigation.spec.ts",
+                "--grep", CALLOUT_FIREFOX_GREP,
+            ],
+            reason, firefox=True,
+        )
+
+    def terminal_clipboard_firefox(reason):
+        add(
+            "image_terminal_clipboard_firefox", ".",
+            ["./acceptance/run.sh", "cryptography-learning-web-tier:ci", "--mode", "pr"],
+            reason,
+            env={
+                "ACCEPTANCE_BROWSERS": "firefox",
+                "ACCEPTANCE_PLAYWRIGHT_SPEC": "e2e/terminal.spec.ts",
+                "ACCEPTANCE_PLAYWRIGHT_GREP": TERMINAL_CLIPBOARD_GREP,
+            },
+            firefox=True,
         )
 
     for path in paths:
@@ -202,6 +236,19 @@ def plan_paths(paths, repo=ROOT):
                 add("frontend_codegen", "frontend", ["npm", "run", "gen"], "GraphQL schema/codegen contract changed")
                 add("frontend_typecheck", "frontend", ["npm", "run", "typecheck"], "GraphQL client contract changed")
             elif path.startswith("frontend/src/"):
+                if path in {
+                    "frontend/src/learning/LearningPage.tsx",
+                    "frontend/src/lesson_runtime/browser.ts",
+                }:
+                    add(
+                        "browser_overlay", "frontend",
+                        ["npx", "playwright", "test", "--project=chromium", "e2e/overlay.spec.ts"],
+                        "Lesson Step routing changed",
+                    )
+                if path == "frontend/src/practice/markdown/Callout.tsx":
+                    callout_firefox("shared callout alignment changed")
+                if path == "frontend/src/terminal/Terminal.tsx":
+                    terminal_clipboard_firefox("terminal clipboard behavior changed")
                 if (
                     path == "frontend/src/app/shell/Shell.tsx"
                     and (repo / "frontend/e2e/shell-language.spec.ts").is_file()
@@ -298,6 +345,11 @@ def plan_paths(paths, repo=ROOT):
                         )
                     if spec == "learning.spec.ts":
                         add("image_acceptance", ".", ["./acceptance/run.sh", "cryptography-learning-web-tier:ci", "--mode", "pr"], "served Learning behavior changed")
+                        callout_firefox("focused Lesson callout browser coverage changed")
+                    if spec == "practice-navigation.spec.ts":
+                        callout_firefox("focused Lab callout browser coverage changed")
+                    if spec == "terminal.spec.ts":
+                        terminal_clipboard_firefox("focused #172 terminal clipboard browser coverage changed")
             else:
                 frontend(paths, full=True, reason="unknown frontend executable path; broad fallback")
                 add("frontend_typecheck", "frontend", ["npm", "run", "typecheck"], "unknown frontend executable path; broad fallback")

@@ -519,7 +519,7 @@ function builtFiles(dir: string) {
   return { paths, sha256: hash.digest('hex') }
 }
 
-test('refreshes independently published notes with normal caching and one unchanged Public build', async ({ page }, testInfo) => {
+test('refreshes independently published notes with normal caching and one unchanged Public build', async ({ page, browserName }, testInfo) => {
   const guide = readFileSync(new URL('../../docs/course-pages.md', import.meta.url), 'utf8')
   const documented = new Map([...guide.matchAll(/^### `([^`]+)`\n\n```\w+\n([\s\S]*?)\n```$/gm)]
     .map(([, path, body]) => [courseRoot + path, body]))
@@ -646,7 +646,10 @@ test('refreshes independently published notes with normal caching and one unchan
       return { body, transferSize: entries.at(-1)?.transferSize }
     }, assetA)
     expect(cacheWitness.body).toBe('The sample starts with a blue notebook.')
-    expect(serverHits.filter(hit => hit.path === assetA)).toHaveLength(1)
+    const assetHits = serverHits.filter(hit => hit.path === assetA)
+    expect(assetHits.every(hit => hit.cacheControl === 'public, max-age=3600, immutable')).toBe(true)
+    // Playwright WebKit refetches fetch() responses even with immutable Cache-Control.
+    expect(assetHits).toHaveLength(browserName === 'webkit' ? 2 : 1)
     await note.fill('Version A draft')
     await colour.selectOption('Green')
     await changeLanguage(page, 'Language', 'zh-CN')
@@ -688,7 +691,15 @@ test('refreshes independently published notes with normal caching and one unchan
     await expect(page.getByText('Notes at the new location')).toBeVisible()
     await expect(page).toHaveTitle('实践 > 现代密码学 > 移动笔记')
     expect(browserRequests.slice(requestsBeforeOldPlacement)).toEqual([catalogPath, catalogPath, modulePath(movable)])
-    expect(serverHits.find(hit => hit.path === catalogPath && hit.status === 304)?.ifNoneMatch).toBeTruthy()
+    if (browserName === 'webkit') {
+      // Playwright WebKit bypasses the HTTP cache for fetch(), so no-cache catalog
+      // requests reach the server without conditional If-None-Match revalidation.
+      const catalogHits = serverHits.filter(hit => hit.path === catalogPath && hit.status === 200)
+      expect(catalogHits.length).toBeGreaterThan(0)
+      expect(catalogHits.every(hit => hit.cacheControl === 'no-cache')).toBe(true)
+    } else {
+      expect(serverHits.find(hit => hit.path === catalogPath && hit.status === 304)?.ifNoneMatch).toBeTruthy()
+    }
     expect(builtFiles(dir)).toEqual(before)
     const evidence = testInfo.outputPath('public-course-publication.json')
     await writeFile(evidence, JSON.stringify({

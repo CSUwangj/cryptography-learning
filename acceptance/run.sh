@@ -64,14 +64,28 @@ if [[ "$MODE" != smoke ]]; then
     : > "$ACCEPTANCE_RESULT_FILE"
   fi
   if [[ "$MODE" == pr ]]; then BROWSERS=(chromium); else BROWSERS=(chromium firefox webkit); fi
+  if [[ -n "${ACCEPTANCE_BROWSERS:-}" ]]; then
+    read -r -a BROWSERS <<<"$ACCEPTANCE_BROWSERS"
+  fi
+  PLAYWRIGHT_FOCUS=()
+  if [[ -n "${ACCEPTANCE_PLAYWRIGHT_SPEC:-}" ]]; then
+    PLAYWRIGHT_FOCUS+=("$ACCEPTANCE_PLAYWRIGHT_SPEC")
+  fi
+  if [[ -n "${ACCEPTANCE_PLAYWRIGHT_GREP:-}" ]]; then
+    PLAYWRIGHT_FOCUS+=(--grep "$ACCEPTANCE_PLAYWRIGHT_GREP")
+  fi
   record_browser_result() {
     if [[ -n "${ACCEPTANCE_RESULT_FILE:-}" ]]; then
-      echo "$1: $2 against $IMAGE_REFERENCE (npx playwright test --project=$1)" >> "$ACCEPTANCE_RESULT_FILE"
+      local command="npx playwright test --project=$1"
+      if [[ ${#PLAYWRIGHT_FOCUS[@]} -gt 0 ]]; then
+        command+=" ${PLAYWRIGHT_FOCUS[*]}"
+      fi
+      echo "$1: $2 against $IMAGE_REFERENCE ($command)" >> "$ACCEPTANCE_RESULT_FILE"
     fi
   }
   for browser in "${BROWSERS[@]}"; do
     record_browser_result "$browser" running
-    if (cd frontend && npx playwright test --project="$browser"); then
+    if (cd frontend && npx playwright test --project="$browser" "${PLAYWRIGHT_FOCUS[@]}"); then
       record_browser_result "$browser" passed
     else
       record_browser_result "$browser" failed

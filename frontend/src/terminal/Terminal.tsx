@@ -450,9 +450,26 @@ export const Terminal: React.FC<TerminalViewProps> = ({
         const textAlreadyMatches = data.getData(format) === text
         const typesBefore = textAlreadyMatches ? data.types : undefined
         const stableTypes = typesBefore !== undefined && typesBefore === data.types
-        setData.call(this, format, value)
-        // An effective equal-text write replaces the item and refreshes the frozen types array.
-        wroteSelection = value === text && (!textAlreadyMatches || (stableTypes && typesBefore !== data.types))
+        try {
+          if (!textAlreadyMatches || stableTypes) {
+            setData.call(this, format, value)
+            // An effective equal-text write replaces the item and refreshes the frozen types array.
+            wroteSelection = value === text && (!textAlreadyMatches || typesBefore !== data.types)
+            return
+          }
+          // Some engines return a fresh frozen types array on every read, so replacement is not observable.
+          // Probe with empty text, which differs from the non-empty selection, then restore the selection.
+          setData.call(this, format, value)
+          setData.call(this, format, '')
+          if (data.getData(format) !== '') {
+            wroteSelection = false
+            return
+          }
+          setData.call(this, format, value)
+          wroteSelection = value === text && data.getData(format) === text
+        } catch {
+          wroteSelection = false
+        }
       }
       if (!Reflect.defineProperty(data, 'setData', { configurable: true, writable: true, value: observeWrite })) {
         return
