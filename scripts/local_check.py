@@ -74,7 +74,13 @@ def execution_slot(heavyweight, timing):
         lock.parent.mkdir(parents=True, exist_ok=True)
         with lock.open("a") as stream:
             print("Waiting for heavyweight slot: " + str(lock), file=sys.stderr, flush=True)
-            fcntl.flock(stream, fcntl.LOCK_EX)
+            # A pending Python signal cannot interrupt a blocking flock that starts after it arrives.
+            while True:
+                try:
+                    fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    break
+                except BlockingIOError:
+                    time.sleep(0.05)
             timing["wait_seconds"] = time.monotonic() - started
             os.environ[HEAVYWEIGHT_OWNER] = str(os.getpid())
             try:
