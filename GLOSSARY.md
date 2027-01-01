@@ -15,8 +15,11 @@
 - **Learning Catalog** — The complete collection of Lesson categories and Lessons
   available from Learning. It is a destination within Learning, not a Lesson
   category or a separate top-level experience.
-- **Learning Navigation** — The student-facing hierarchy of Lesson categories
-  and Lessons, identified to readers by their localized names.
+- **Learning Navigation** — The student-facing hierarchy of categories,
+  Lessons, and Published Pages, identified by their localized names.
+- **Published Page** — A page published independently of Public and registered
+  in an existing Learning or Practice category. It can contain a course resource,
+  a tool, or a report template and is distinct from a Lesson or Lab.
 - **Lesson** — One Learning item that composes cryptographic operations,
   explanations, and visualizations.
 - **Lesson ID** — The stable identity of a Lesson, independent of its localized
@@ -110,9 +113,9 @@
 - **Mobile Practice View** — The narrow-viewport presentation of Practice in
   which one selected Lab is the primary surface and Lab navigation is secondary.
   _Avoid:_ mobile Practice page, phone layout
-- **Practice Navigation** — The student-facing hierarchy of Lab categories,
-  Labs, and Completion Records. Completion Records is a distinct destination,
-  not a Lab or Lab category.
+- **Practice Navigation** — The student-facing hierarchy of categories, Labs,
+  and Published Pages. Completion Records is a distinct destination, not an
+  item or category in that hierarchy.
   _Avoid:_ Practice menu
 
 ## Interface language

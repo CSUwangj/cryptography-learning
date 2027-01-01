@@ -324,7 +324,7 @@ def plan_paths(paths, repo=ROOT):
                     frontend(paths, full=True, reason="unknown browser helper; broad frontend fallback")
                     add("frontend_typecheck", "frontend", ["npm", "run", "typecheck"], "unknown browser helper; broad frontend fallback")
                     add("frontend_build", "frontend", ["npm", "run", "build"], "unknown browser helper; broad frontend fallback")
-                else:
+                elif (repo / path).is_file():
                     add(f"browser_{spec.removesuffix('.spec.ts')}", "frontend", ["npx", "playwright", "test", "--project=chromium", f"e2e/{spec}"], "Vite-compatible browser test changed")
                     if spec in {
                         "aes-cipher-demo.spec.ts",

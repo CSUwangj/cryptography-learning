@@ -17,13 +17,14 @@ const mapCategory = (category: {
   lessons: category.lessons.map((lesson) => ({ id: lesson.id, title: lesson.title })),
 })
 
-export const useLearningCatalog = (skip = false) => {
+export const useLearningCatalog = (skip = false, keepPrevious = false) => {
   const { i18n } = useTranslation()
   const query = useQuery(LearningCatalogDocument, { skip, variables: { language: i18n.language } })
+  const data = query.data ?? (keepPrevious ? query.previousData : undefined)
   return {
     loading: query.loading,
     error: query.error,
-    categories: query.data?.learning?.lessonCategories.map(mapCategory),
+    categories: data?.learning?.lessonCategories.map(mapCategory),
   }
 }
 

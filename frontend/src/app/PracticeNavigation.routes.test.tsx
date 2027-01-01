@@ -123,10 +123,10 @@ describe('Practice Navigation routes (#57)', () => {
     expect(history.location.pathname).toBe('/completion')
   })
 
-  it('appends course pages in catalog order after Labs, including a shared ID', async () => {
+  it('appends published pages in catalog order after Labs, including a shared ID', async () => {
     await i18n.changeLanguage('en-US')
     vi.stubGlobal('fetch', vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
-      if (String(input) === '/resources/course-pages/catalog.json') {
+      if (String(input) === '/resources/published-pages/catalog.json') {
         return Promise.resolve(Response.json([
           { id: 'affine', category: 'classical', titles: { 'en-US': 'Zebra notes', 'zh-CN': '斑马笔记' }, module: 'v1/notes.js' },
           { id: 'apple', category: 'classical', titles: { 'en-US': 'Apple notes', 'zh-CN': '苹果笔记' }, module: 'v1/apple.js' },

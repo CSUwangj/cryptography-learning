@@ -2,15 +2,10 @@ import React, { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { matchPath, useHistory, useLocation } from 'react-router-dom'
 import { applicationIcons, CategoryItemNavigation } from 'ui'
-import { useLearningCatalog } from './data'
+import { categoryName, useLearningPlacement } from './publishedPagePlacement'
 import type { LearningCategory } from './domain'
 
 const LESSON_PATTERN = '/learning/:lessonId'
-
-const categoryName = (category: LearningCategory, language: string): string =>
-  category.names.find(({ language: itemLanguage }) => itemLanguage === language)?.text
-    ?? category.names.find(({ language: itemLanguage }) => itemLanguage === 'en-US')?.text
-    ?? category.id
 
 const lessonName = (lesson: LearningCategory['lessons'][number], unavailable: string): string =>
   lesson.title?.trim() || `${unavailable} (${lesson.id})`
@@ -23,36 +18,45 @@ export const LearningNavigation: React.FC<LearningNavigationProps> = ({ classNam
   const location = useLocation()
   const [isOpen, setIsOpen] = useState(false)
   const lessonId = matchPath<{ lessonId: string }>(location.pathname, { exact: true, path: LESSON_PATTERN })?.params.lessonId
-  const catalog = useLearningCatalog(!isOpen && lessonId === undefined)
-  const categories = catalog.categories ?? []
-  const currentCategory = categories.find((category) => category.lessons.some((lesson) => lesson.id === lessonId))
-  const currentLesson = currentCategory?.lessons.find((lesson) => lesson.id === lessonId)
+  const { catalog, categories, category, page, trail, pagesByCategory, request } = useLearningPlacement(isOpen || lessonId !== undefined)
+  const lessonCategory = categories.find(category => category.lessons.some(lesson => lesson.id === lessonId))
+  const currentLesson = lessonCategory?.lessons.find(lesson => lesson.id === lessonId)
   const unavailable = t('learning.titleUnavailable')
-  const categoryItems = categories.map((category) => ({
+  const categoryItems = categories.map(category => ({
     id: category.id,
     name: categoryName(category, i18n.language),
-    items: category.lessons.map((lesson) => ({ id: lesson.id, name: lessonName(lesson, unavailable) })),
+    items: [
+      ...category.lessons.map(lesson => ({ id: `/learning/${lesson.id}`, name: lessonName(lesson, unavailable) })),
+      ...(pagesByCategory.get(category.id) ?? []).map(({ path, name }) => ({ id: path, name })),
+    ],
   }))
-  const breadcrumb = [t('nav.learning'), currentCategory && categoryName(currentCategory, i18n.language), currentLesson && lessonName(currentLesson, unavailable)].filter(Boolean) as string[]
+  const breadcrumb = lessonCategory && currentLesson
+    ? [...trail, categoryName(lessonCategory, i18n.language), lessonName(currentLesson, unavailable)]
+    : trail
 
   return <CategoryItemNavigation
     className={className}
     dataAttribute="learning"
     ariaLabel={t('learningNavigation.label')}
     categoriesLabel={t('learningNavigation.categories')}
-    itemsLabel={t('learningNavigation.lessons')}
+    itemsLabel={t(categories.some(({ id }) => pagesByCategory.has(id)) ? 'learningNavigation.lessonsAndPages' : 'learningNavigation.lessons')}
     selectCategoryLabel={t('learningNavigation.selectCategory')}
     loadingLabel={t('learningNavigation.loading')}
     errorLabel={t('learningNavigation.error')}
     categories={categoryItems}
-    currentCategoryId={currentCategory?.id}
-    currentItemId={lessonId}
+    currentCategoryId={category?.id ?? lessonCategory?.id}
+    currentItemId={page?.path ?? (currentLesson && `/learning/${currentLesson.id}`)}
     breadcrumb={breadcrumb}
     triggerIcon={applicationIcons.navigation.learning}
     loading={catalog.loading}
     error={catalog.error !== undefined}
     action={{ icon: applicationIcons.action.learningCatalog, label: t('learning.title'), onClick: () => history.push('/learning') }}
-    onOpenChange={setIsOpen}
-    onItemSelect={(_, id) => history.push(`/learning/${id}`)}
+    onOpenChange={open => {
+      setIsOpen(open)
+      if (open) request()
+    }}
+    onItemSelect={(_, path) => {
+      if (path !== page?.path) history.push(path)
+    }}
   />
 }

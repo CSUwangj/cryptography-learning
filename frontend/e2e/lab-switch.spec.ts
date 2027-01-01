@@ -293,16 +293,16 @@ test.describe('Lab switch terminal disposal (#160)', () => {
     expect(download).not.toContain(b.connection.marker)
   })
 
-  test('disposes both Lab sockets when a course page opens in the same tab', async ({ page }) => {
+  test('disposes both Lab sockets when a published page opens in the same tab', async ({ page }) => {
     await page.addInitScript(() => {
       localStorage.setItem('i18nextLng', 'en-US')
       document.addEventListener('DOMContentLoaded', () => { document.documentElement.dataset.testDocument = 'initial' })
     })
     await mockPracticeGraphQL(page)
-    await page.route('**/resources/course-pages/catalog.json', route => route.fulfill({ json: [
-      { id: 'notes', category: 'classical', titles: { 'en-US': 'Course notes', 'zh-CN': '课程笔记' }, module: 'v1/notes.js' },
+    await page.route('**/resources/published-pages/catalog.json', route => route.fulfill({ json: [
+      { id: 'notes', category: 'classical', titles: { 'en-US': 'Sample notes', 'zh-CN': '示例笔记' }, module: 'v1/notes.js' },
     ] }))
-    await page.route(url => url.pathname === '/resources/course-pages/v1/notes.js', route => route.fulfill({
+    await page.route(url => url.pathname === '/resources/published-pages/v1/notes.js', route => route.fulfill({
       contentType: 'text/javascript',
       body: `export function render({ root }) {
         root.textContent = 'Synthetic notes';
@@ -326,7 +326,7 @@ test.describe('Lab switch terminal disposal (#160)', () => {
 
     await page.locator('[data-practice-navigation] button').click()
     const navigation = page.getByRole('dialog', { name: labels.practiceDialog, exact: true })
-    await navigation.getByRole('button', { name: 'Course notes', exact: true }).click()
+    await navigation.getByRole('button', { name: 'Sample notes', exact: true }).click()
     await expect(page).toHaveURL('/practice/classical/pages/notes')
     await expect(page.getByText('Synthetic notes', { exact: true })).toBeVisible()
     await expect(page.locator('[data-terminal-card]')).toHaveCount(0)

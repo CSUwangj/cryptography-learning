@@ -12,8 +12,8 @@ export const PracticeNavigation: React.FC<PracticeNavigationProps> = ({ classNam
   const { t } = useTranslation()
   const history = useHistory()
   const { pathname } = useLocation()
-  const { categories, currentCategory, courseTrail, selectedPage, lab, loading, error, onMenuOpenChange } = usePracticeCatalog()
-  const breadcrumb = courseTrail ?? [t('nav.practice')]
+  const { categories, currentCategory, pageTrail, selectedPage, lab, loading, error, onMenuOpenChange } = usePracticeCatalog()
+  const breadcrumb = pageTrail ?? [t('nav.practice')]
   if (lab) breadcrumb.push(currentCategory?.name ?? lab.category, currentCategory?.labs.find(({ id }) => id === lab.lab)?.name ?? lab.lab)
   if (matchPath(pathname, { exact: true, path: COMPLETION_PATTERN })) breadcrumb.push(t('nav.completion'))
 

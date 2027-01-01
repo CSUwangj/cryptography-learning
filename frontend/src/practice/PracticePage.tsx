@@ -4,11 +4,10 @@ import { Card, H1 } from '@blueprintjs/core'
 import { Route, Switch } from 'react-router-dom'
 import styled from '@emotion/styled'
 import { Div, navbarHeight } from 'ui'
-import { COURSE_PAGE_PATTERN, LAB_PATTERN, type LabRouteParams } from './routes'
-import { CoursePage } from './CoursePage'
+import { SectionBreadcrumb, PublishedPage, publishedPagePatterns } from '../published_pages'
+import { LAB_PATTERN, type LabRouteParams } from './routes'
 import { LabPage } from './LabPage'
 import { usePracticeCatalog } from './PracticeCatalog'
-import { PracticeBreadcrumb } from './PracticeBreadcrumb'
 
 const Container = styled.div`
   min-height: calc(100vh - ${navbarHeight}px);
@@ -55,7 +54,7 @@ const ContentWrapper = styled(Div)`
 const Welcome: React.FC = () => {
   const { t } = useTranslation()
 
-  return <WelcomeCard><WelcomeContainer><PracticeBreadcrumb segments={[t('nav.practice')]} />
+  return <WelcomeCard><WelcomeContainer><SectionBreadcrumb destination="practice" trail={[t('nav.practice')]} />
     <div>
       <H1>{t('lab-welcome-title')}</H1>
       <p>{ t('lab-welcome') }</p>
@@ -65,8 +64,9 @@ const Welcome: React.FC = () => {
 
 export const PracticePage: React.FC = () => {
   const { t } = useTranslation()
-  const { courseTrail } = usePracticeCatalog()
-  const title = courseTrail?.join(' > ') ?? t('nav.practice')
+  const { pageTrail, pageStatus, selectedPage, prefs } = usePracticeCatalog()
+  const trail = pageTrail ?? [t('nav.practice')]
+  const title = trail.join(' > ')
   useEffect(() => {
     const previousTitle = document.title
     document.title = title
@@ -76,7 +76,9 @@ export const PracticePage: React.FC = () => {
   return <Container>
     <ContentWrapper>
       <Switch>
-        <Route exact path={COURSE_PAGE_PATTERN} component={CoursePage} />
+        <Route exact path={publishedPagePatterns.practice}>
+          <PublishedPage destination="practice" trail={trail} status={pageStatus} page={selectedPage} prefs={prefs} />
+        </Route>
         <Route exact path={LAB_PATTERN} render={({ match }) => (
           <LabPage key={(match.params as LabRouteParams).lab} />
         )} />

@@ -95,7 +95,7 @@
     "loading": "正在加载实践导航",
     "error": "无法加载实践导航。"
   },
-  "coursePages": {
+  "publishedPages": {
     "title": "页面",
     "loading": "正在加载页面…",
     "loadError": "无法加载此页面。",
@@ -265,6 +265,7 @@
     "label": "学习导航",
     "categories": "课程分类",
     "lessons": "课程",
+    "lessonsAndPages": "课程与页面",
     "selectCategory": "选择课程分类",
     "loading": "正在加载学习导航",
     "error": "无法加载学习导航。"

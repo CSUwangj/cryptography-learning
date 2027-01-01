@@ -9,7 +9,7 @@ import { contentWidth, Div } from 'ui'
 import { ChallengeEndpoint } from './domain'
 import { LabRouteParams } from './routes'
 import { useLabDescription } from './data'
-import { PracticeBreadcrumb } from './PracticeBreadcrumb'
+import { SectionBreadcrumb } from '../published_pages'
 
 const ScrollCard = styled(Card)`
   box-sizing: border-box;
@@ -150,7 +150,7 @@ export const LabPage: React.FC = () => {
   })
   return <ScrollCard>
     <Container>
-      <PracticeBreadcrumb segments={[t('nav.practice'), category, lab]} />
+      <SectionBreadcrumb destination="practice" trail={[t('nav.practice'), category, lab]} />
       { content }
       {
         terminals.map((endpoint, idx) => <BlockWrapper data-terminal-card key={`${endpoint.host}:${endpoint.port}:${idx}`}>

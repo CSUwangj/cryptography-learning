@@ -255,6 +255,20 @@ class TestPlanTest(unittest.TestCase):
         plan = test_plan.plan_paths(["backend/apps/web-server/src/serve.rs"])
         self.assertNotIn("frontend-tests", {item["id"] for item in plan["checks"]})
 
+    def test_renamed_browser_spec_runs_only_at_its_current_path(self):
+        with tempfile.TemporaryDirectory() as temp:
+            repo = Path(temp)
+            new_spec = "frontend/e2e/new.spec.ts"
+            (repo / new_spec).parent.mkdir(parents=True)
+            (repo / new_spec).touch()
+            old_spec = "frontend/e2e/old.spec.ts"
+            plan = test_plan.plan_records([("R100", old_spec, new_spec)], repo)
+            self.assertEqual(set(plan["paths"]), {old_spec, new_spec})
+            self.assertEqual(
+                [check["argv"][-1] for check in plan["checks"] if check["id"].startswith("browser_")],
+                ["e2e/new.spec.ts"],
+            )
+
     def test_browser_specs_have_distinct_check_ids(self):
         plan = test_plan.plan_paths([
             "frontend/e2e/home-layout.spec.ts",

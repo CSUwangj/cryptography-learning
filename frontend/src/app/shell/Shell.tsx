@@ -17,6 +17,7 @@ import { Body, Footer, Header, Layout } from '../Layout'
 import { applicationIcons, navbarHeight } from 'ui'
 import styled from '@emotion/styled'
 import { PracticeCatalogProvider, PracticeNavigation } from 'practice'
+import { PublishedPagesProvider } from '../../published_pages'
 
 const LearningNavigation = lazy(() => import('learning').then(({ LearningNavigation: Page }) => ({ default: Page })))
 
@@ -183,7 +184,7 @@ export const Shell: React.FC<PropsWithChildren> = ({ children }) => {
     setTheme(next)
   }
 
-  return <PracticeCatalogProvider theme={theme}><Layout className={dark ? Classes.DARK : undefined} data-theme={theme}>
+  return <PublishedPagesProvider theme={theme}><PracticeCatalogProvider><Layout className={dark ? Classes.DARK : undefined} data-theme={theme}>
     <Header>
       <NavMenu className={dark ? Classes.DARK : undefined}>
         <PrimaryNavigation align={Alignment.LEFT}>
@@ -229,5 +230,5 @@ export const Shell: React.FC<PropsWithChildren> = ({ children }) => {
     </Body>
     <Footer>
     </Footer>
-  </Layout></PracticeCatalogProvider>
+  </Layout></PracticeCatalogProvider></PublishedPagesProvider>
 }

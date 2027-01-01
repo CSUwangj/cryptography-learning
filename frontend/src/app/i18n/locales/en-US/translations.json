@@ -95,7 +95,7 @@
     "loading": "Loading Practice Navigation",
     "error": "Unable to load Practice Navigation."
   },
-  "coursePages": {
+  "publishedPages": {
     "title": "Page",
     "loading": "Loading page…",
     "loadError": "Unable to load this page.",
@@ -265,6 +265,7 @@
     "label": "Learning Navigation",
     "categories": "Lesson categories",
     "lessons": "Lessons",
+    "lessonsAndPages": "Lessons and pages",
     "selectCategory": "Select a Lesson category",
     "loading": "Loading Learning Navigation",
     "error": "Unable to load Learning Navigation."
